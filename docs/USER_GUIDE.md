@@ -29,7 +29,7 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 #### Option A: Download Prebuilt Release (Recommended)
 
-1. Download `GeminiMate-v1.0.2-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.0.3-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
 3. Because open-source releases are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the macOS quarantine attribute once before the first launch:
    ```bash
@@ -146,6 +146,17 @@ When connecting cloud/web AI assistants to your Mac, choose any combination of *
 | **URL Token** | Embeds a high-entropy token directly in the path (`/mcp/<token>`) | Simple connectors that only accept a single URL with no custom headers |
 | **Bearer Token** | Checks `Authorization: Bearer <token>` using constant-time comparison | IDEs, scripts, and custom header connectors |
 | **Basic Auth** | Standard HTTP Basic username + salted PBKDF2 password check | Legacy or reverse-proxy integrations |
+
+#### Concurrent Local + Public / Named Tunnel Access (`local_bypass_auth`)
+
+By default, enabling a **Quick** or **Named** tunnel requires authentication on all `/mcp` requests—including local clients hitting `http://127.0.0.1:28890/mcp`. If you want **local desktop/CLI clients (`Gemini.app`, `Claude Code`, `Cursor`) to connect passwordlessly at the same time** while keeping public tunnel traffic strictly authenticated, set `"local_bypass_auth": true` under `"tunnel"` in `~/.gemini-mate/config.json` and restart GeminiMate.
+
+Local bypass is granted **only** when all 5 checks pass simultaneously:
+1. Peer TCP IP is loopback (`127.0.0.1` or `::1`)
+2. `Host` header is `127.0.0.1`, `localhost`, or `::1`
+3. No forwarding headers (`Cf-Connecting-Ip`, `Cf-Ray`, `X-Forwarded-For`, etc.) are present
+4. `Origin` header is empty or loopback (blocks cross-site browser requests)
+5. Entry mode is not `external` (reverse proxies may strip forwarding headers)
 
 ---
 

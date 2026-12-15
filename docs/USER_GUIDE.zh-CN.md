@@ -29,7 +29,7 @@
 
 #### 方式 A：下载免编译安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.2-macOS.zip`。
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.3-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
 4. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
    ```bash
@@ -166,6 +166,17 @@ open ~/Applications/GeminiMate.app
 2. 在 **MCP 隧道** 选择 **临时隧道**，下方身份验证选 **OAuth 2.1**（设好登录口令）或 **URL Token**（自动生成随机密钥）。
 3. 点击 **启动隧道**，等待几秒出现绿色公网状态与 HTTPS 地址（也可点「测速」确认本地/公网连通延迟）。
 4. 点击 **复制连接地址** 贴入网页 AI 连接器即可开始使用；若选了 OAuth 2.1，客户端跳转授权页面时输入你刚刚设定的口令即可完成绑定。
+
+#### 本机直连与固定/临时隧道同时运行（`local_bypass_auth`）
+
+默认情况下，一旦开启 **临时隧道** 或 **固定隧道**，所有请求（包括本机 `Gemini.app` / `Claude Code` / `Cursor` 访问 `http://127.0.0.1:28890/mcp`）都会要求鉴权。若你希望 **本机客户端免密直连与公网/固定隧道同时生效**（公网依然严格验密），可在 `~/.gemini-mate/config.json` 的 `"tunnel"` 对象中添加 `"local_bypass_auth": true` 并重启 GeminiMate。
+
+免密仅在以下 5 个条件**同时满足**时放行，缺一不可：
+1. TCP 对端 IP 为本机回环地址（`127.0.0.1` 或 `::1`）
+2. `Host` 请求头为 `127.0.0.1`、`localhost` 或 `::1`
+3. 不携带任何转发头（`Cf-Connecting-Ip`、`Cf-Ray`、`X-Forwarded-For` 等，`cloudflared` 流量必带）
+4. `Origin` 请求头为空或同为本机地址（防止网页跨站调用本机接口）
+5. 当前入口不是 `external`（外部网关模式）
 
 ---
 

@@ -1,6 +1,6 @@
 # GeminiMate
 
-[![Version](https://img.shields.io/badge/release-v1.0.2-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Version](https://img.shields.io/badge/release-v1.0.3-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#quick-start)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Stdlib%20Zero--Deps-34C759.svg)](#architecture)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -60,7 +60,7 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 
 ### Option 1: Download Prebuilt App (Recommended)
 
-1. Download `GeminiMate-v1.0.2-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.0.3-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` into `~/Applications` or `/Applications`.
 3. Because open-source builds are ad-hoc signed (not notarized with a paid Apple Developer ID), clear the macOS quarantine attribute once before opening:
    ```bash

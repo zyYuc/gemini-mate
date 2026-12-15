@@ -140,7 +140,7 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.0.2",
+                "version": "1.0.3",
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,
@@ -214,7 +214,7 @@ def make_http_handler(service: GeminiMateService):
                 return
 
             if route == "/mcp" or route.startswith("/mcp/"):
-                _rewritten, allowed, code, reason = service.auth.normalize_mcp_request(route, self.headers, base)
+                _rewritten, allowed, code, reason = service.auth.normalize_mcp_request(route, self.headers, base, client_ip=self.client_address[0])
                 if not allowed:
                     self._send_unauthorized(code, reason)
                     return
@@ -225,7 +225,7 @@ def make_http_handler(service: GeminiMateService):
 
         def do_DELETE(self):
             base = self._base_url()
-            rewritten, allowed, code, reason = service.auth.normalize_mcp_request(self.path, self.headers, base)
+            rewritten, allowed, code, reason = service.auth.normalize_mcp_request(self.path, self.headers, base, client_ip=self.client_address[0])
             if not allowed:
                 self._send_unauthorized(code, reason)
                 return
@@ -314,7 +314,7 @@ def make_http_handler(service: GeminiMateService):
                 self._send_json(200, token_payload)
                 return
 
-            rewritten, allowed, code, reason = service.auth.normalize_mcp_request(route, self.headers, base)
+            rewritten, allowed, code, reason = service.auth.normalize_mcp_request(route, self.headers, base, client_ip=self.client_address[0])
             if not allowed:
                 self._send_unauthorized(code, reason)
                 return

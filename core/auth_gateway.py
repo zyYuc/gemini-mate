@@ -28,6 +28,30 @@ MAX_REGISTERED_CLIENTS = 512
 MAX_PENDING_CODES = 256
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+FORWARDING_HEADERS = (
+    "Cf-Connecting-Ip",
+    "Cf-Ray",
+    "Cf-Ipcountry",
+    "Cf-Visitor",
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Real-Ip",
+    "Forwarded",
+)
+
+
+def _host_of(host_header: str) -> str:
+    raw = (host_header or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end] if end > 1 else ""
+    host, _, _ = raw.partition(":")
+    return host
+
+
 class AuthConfigError(ValueError):
     """网络入口或鉴权配置不符合安全要求。"""
 
@@ -199,6 +223,7 @@ class AuthGateway:
         tunnel.setdefault("auth", "url-token")
         tunnel.setdefault("enabled", False)
         tunnel.setdefault("local_require_auth", False)
+        tunnel.setdefault("local_bypass_auth", False)
         tunnel.setdefault("tunnel_name", "")
         tunnel.setdefault("credentials_file", "")
         tunnel.setdefault("public_hostname", "")
@@ -213,6 +238,7 @@ class AuthGateway:
             tunnel.setdefault("auth", "url-token")
             tunnel.setdefault("enabled", False)
             tunnel.setdefault("local_require_auth", False)
+            tunnel.setdefault("local_bypass_auth", False)
             tunnel.setdefault("tunnel_name", "")
             tunnel.setdefault("credentials_file", "")
             tunnel.setdefault("public_hostname", "")
@@ -229,6 +255,8 @@ class AuthGateway:
                 tunnel["auth"] = auth
             if "local_require_auth" in payload:
                 tunnel["local_require_auth"] = bool(payload["local_require_auth"])
+            if "local_bypass_auth" in payload:
+                tunnel["local_bypass_auth"] = bool(payload["local_bypass_auth"])
             for key in ("tunnel_name", "credentials_file", "public_hostname", "external_url"):
                 if key in payload:
                     val = str(payload[key] or "").strip()[:512]
@@ -320,6 +348,7 @@ class AuthGateway:
             "auth": auth,
             "enabled": bool(cfg.get("enabled")),
             "local_require_auth": bool(cfg.get("local_require_auth")),
+            "local_bypass_auth": bool(cfg.get("local_bypass_auth")),
             "tunnel_name": cfg.get("tunnel_name", ""),
             "credentials_file": cfg.get("credentials_file", ""),
             "public_hostname": cfg.get("public_hostname", ""),
@@ -400,7 +429,50 @@ class AuthGateway:
             )
         return f"{clean_base}/mcp", ping_body, headers, {200, 401}
 
-    def normalize_mcp_request(self, path: str, headers: dict[str, str] | Any, base_url: str) -> tuple[str, bool, int, str]:
+    def is_local_direct_request(self, headers: dict[str, str] | Any, client_ip: str | None) -> bool:
+        """判断请求是否为本机进程直连（非 cloudflared / 反代转发、非浏览器跨站）。
+
+        四重条件须同时满足：TCP 对端是回环地址；Host 是回环地址；
+        不带任何转发头（cloudflared 必带 Cf-Connecting-Ip / Cf-Ray / X-Forwarded-For）；
+        Origin 为空或同为回环地址（防恶意网页借浏览器打本机）。
+        """
+        if not client_ip or client_ip not in LOOPBACK_HOSTS:
+            return False
+
+        def _get(name: str) -> str:
+            try:
+                return str(headers.get(name) or "").strip()
+            except Exception:
+                return ""
+
+        for forwarded_header in FORWARDING_HEADERS:
+            if _get(forwarded_header):
+                return False
+        if _host_of(_get("Host")) not in LOOPBACK_HOSTS:
+            return False
+        origin = _get("Origin")
+        if origin:
+            try:
+                origin_host = (urllib.parse.urlsplit(origin).hostname or "").lower()
+            except ValueError:
+                return False
+            if origin_host not in LOOPBACK_HOSTS:
+                return False
+        return True
+
+    def local_bypass_active(self, headers: dict[str, str] | Any, client_ip: str | None) -> bool:
+        """开启 local_bypass_auth 且非外部网关模式时，本机直连免密（公网隧道照常验证）。"""
+        cfg = self.tunnel_config()
+        if not cfg.get("local_bypass_auth"):
+            return False
+        # 外部网关可能是本机反代且不加转发头，无法可靠区分，保守起见不放行
+        if cfg.get("entry", "local") == "external":
+            return False
+        return self.is_local_direct_request(headers, client_ip)
+
+    def normalize_mcp_request(
+        self, path: str, headers: dict[str, str] | Any, base_url: str, client_ip: str | None = None
+    ) -> tuple[str, bool, int, str]:
         """校验 MCP HTTP 请求权限。返回 (重写路径, 是否通过, 状态码, 错误文案)。"""
         parsed_path = urllib.parse.urlsplit(path).path
         cfg = self.tunnel_config()
@@ -422,6 +494,9 @@ class AuthGateway:
             return parsed_path, False, 404, "Not Found"
 
         if not self.auth_enforced():
+            return "/mcp", True, 200, ""
+
+        if self.local_bypass_active(headers, client_ip):
             return "/mcp", True, 200, ""
 
         if auth == "url-token":

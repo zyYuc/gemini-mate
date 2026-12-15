@@ -5,6 +5,15 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [v1.0.3] - 2026-12-15
+
+### Added / 新增
+- **Concurrent Local Direct + Public/Named Tunnel Access (`local_bypass_auth`)**: Added `local_bypass_auth` (default `false`) in `core/auth_gateway.py` (`is_local_direct_request()` / `local_bypass_active()`) and passed `client_ip` from `core/mcp_server.py`. When enabled alongside Quick or Named Tunnels, local clients hitting `127.0.0.1` / `localhost` / `::1` without forwarding headers or cross-site `Origin` bypass auth while public tunnel requests remain strictly authenticated.
+  新增 `local_bypass_auth` 开关（默认关闭），在满足本机回环 IP、`Host`、无转发头、安全 `Origin` 且非 `external` 模式五重条件时，允许本机客户端免密直连与固定/临时隧道同时运行，公网隧道流量仍严格鉴权。
+- **Tests / 测试**：Added 6 unit & end-to-end HTTP tests in `tests/test_local_bypass.py` (63 total tests passing).
+
+---
+
 ## [v1.0.2] - 2026-12-15
 
 ### Added / 新增

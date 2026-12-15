@@ -606,7 +606,7 @@ class GeminiMateService:
                 result = {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "GeminiMate", "version": "1.0.2"},
+                    "serverInfo": {"name": "GeminiMate", "version": "1.0.3"},
                     "instructions": (
                         "仅操作当前已授权的工作区，涉及凭据的路径会被隐藏。"
                         "连跑与省步契约（客户端单轮上限约 100 步）："
