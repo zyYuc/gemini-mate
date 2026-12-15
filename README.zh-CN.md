@@ -1,11 +1,15 @@
 # GeminiMate（Gemini 本地伴侣）
 
-[![Release](https://img.shields.io/badge/release-v1.0.3-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.0.4-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#快速开始)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20标准库零三方依赖-34C759.svg)](#系统架构)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
 [English](./README.md) · **简体中文** · [中文使用指南](./docs/USER_GUIDE.zh-CN.md) · [User Guide (EN)](./docs/USER_GUIDE.md) · [架构与技术规格](./docs/ARCHITECTURE.zh-CN.md) · [Architecture (EN)](./docs/ARCHITECTURE.md) · [更新日志](./CHANGELOG.md)
+
+<p align="center">
+  <img src="./docs/assets/hero-banner.png" alt="GeminiMate — macOS 零命令行独立桌面伴侣与本地安全闸门" width="100%">
+</p>
 
 **GeminiMate** 是一款专为 macOS **`Gemini.app`** 与主流 AI 编程客户端（`Claude Code`、`Claude Desktop`、`Cursor`、`Codex` 及网页端 MCP 连接器）打造的 **零命令行独立桌面伴侣与本地安全闸门**。
 
@@ -60,7 +64,7 @@ flowchart LR
 
 ### 方式一：直接下载安装包（推荐普通用户）
 
-1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.3-macOS.zip`。
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.4-macOS.zip`。
 2. 解压后将 `GeminiMate.app` 拖入 `~/Applications` 或 `/Applications`。
 3. 由于开源发布包采用本地签名（未购买付费 Apple 公证签名），首次打开前请在终端执行一次放行命令移除隔离属性：
    ```bash
@@ -82,9 +86,9 @@ open ~/Applications/GeminiMate.app
 ### 60 秒接入你的 AI 客户端
 
 1. **挑选工作区**：打开 GeminiMate 的 **工作区（Workspaces）**，点击选择你的项目文件夹（支持挂载只读或读写的 `@别名` 目录）。
-2. **复制连接配置**：打开 **MCP 隧道（Tunnel & Access）**：
-   - **本机客户端**（`Gemini.app`、`Claude Desktop`、`Cursor`、`Claude Code`）：入口选择 **仅本地**，点击右侧 **复制 JSON 配置** 或 **复制 MCP 地址**（`http://127.0.0.1:28890/mcp`）粘贴进客户端配置即可。
-   - **网页端 AI 连接器**：入口选择 **临时隧道**（或 **固定隧道**）并选好身份验证（如 **OAuth 2.1** / **URL Token** / **Bearer**），启动隧道后复制生成的 HTTPS 公网地址填入即可。
+2. **复制连接配置**：打开 **MCP 隧道（Tunnel & Access）** 双通道面板：
+   - **左卡片 · 本地服务（此设备 · 始终生效）**：本机回环 `http://127.0.0.1:28890/mcp` 永远在线、默认免密直连，右侧无论启停公网隧道都不中断；点 **复制配置** 或 **复制端点** 即可粘贴给 `Gemini.app`、`Claude Code`、`Cursor`。
+   - **右卡片 · 公网访问（外部客户端 · 三者选一）**：在 **临时隧道**、**固定隧道**、**外部网关** 中选 1 种并搭配 **网址密钥** / **Bearer** / **Basic** / **OAuth 2.1** 独立启动，可随时点 **检查公网地址** 验证连通性。
 3. **按需调整安全档位**：在 **权限和安全** 选择 `需审批` / `自动审批（推荐）` / `Bypass`，AI 跑偏时可随时点击 **急刹（Halt）** 或发送 **转向指令（Steer）**。
 
 更多客户端配置示例与保姆级教程，请阅读 [中文完整使用说明](./docs/USER_GUIDE.zh-CN.md)。

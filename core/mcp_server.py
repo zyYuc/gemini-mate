@@ -127,7 +127,7 @@ def make_http_handler(service: GeminiMateService):
             base = self._base_url()
             cfg = service.auth.tunnel_config()
             auth_mode = cfg.get("auth", "url-token")
-            if not service.auth.auth_enforced() or auth_mode == "url-token":
+            if not service.auth.auth_enforced() or service.auth.local_bypass_active(self.headers, self.client_address[0]) or auth_mode == "url-token":
                 auth_info: dict[str, Any] = {"type": "none"}
             elif auth_mode == "oauth":
                 auth_info = {
@@ -140,7 +140,7 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.0.3",
+                "version": "1.0.4",
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,

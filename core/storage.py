@@ -72,7 +72,14 @@ def load_config() -> dict[str, Any]:
                 "log_fold_lines": 120,
                 "command_timeout": 60,
             },
-            "tunnel": {"entry": "local", "auth": "url-token", "enabled": False},
+            "tunnel": {
+                "entry": "local",
+                "public_entry": "quick",
+                "auth": "url-token",
+                "enabled": False,
+                "local_bypass_auth": True,
+                "local_require_auth": False,
+            },
             "extensions": {"pinned": [], "disabled_builtins": [], "mcp_servers": [], "catalog_mode": "compact"},
             "remote_hosts": [],
             "preferences": {
@@ -91,6 +98,14 @@ def load_config() -> dict[str, Any]:
                         current.setdefault(sub_key, sub_value)
             else:
                 config.setdefault(key, value)
+        tunnel_cfg = config.get("tunnel")
+        if isinstance(tunnel_cfg, dict) and not tunnel_cfg.get("dual_channel_migrated"):
+            if not tunnel_cfg.get("local_require_auth"):
+                tunnel_cfg["local_bypass_auth"] = True
+            if not tunnel_cfg.get("public_entry"):
+                cur_entry = tunnel_cfg.get("entry")
+                tunnel_cfg["public_entry"] = cur_entry if cur_entry in ("quick", "named", "external") else "quick"
+            tunnel_cfg["dual_channel_migrated"] = True
         return config
 
 

@@ -5,6 +5,15 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [v1.0.4] - 2026-12-15
+
+### Changed & Added / 改进与新增
+- **Dual-Channel Always-On Local + 3-Way Public Access UI**: Split **Tunnel & Access** into two side-by-side frosted-glass cards—left **Local Service (Always On)** with default loopback bypass (`local_bypass_auth: true` auto-migrated unless `local_require_auth` is enabled) and independent **Copy Endpoint / Copy Config / View Config / Ping**, plus right **Public Access (Pick 1 of 3)** across `Quick Tunnel`, `Named Tunnel`, and `External Gateway` with independent **Check Public URL** verification status banner.
+  将 **MCP 隧道与访问** 重构为「本地服务常驻卡片 + 公网访问三选一卡片」并列架构：左侧本机回环默认常驻免密直连（旧配置自动平滑迁移），右侧在临时隧道、固定隧道、外部网关三者选一并独立控制启停、复制配置与「检查公网地址」验证提示，切换或停用公网隧道不再中断本地直连。
+- **Targeted Config Snippets & Dual-Channel Tests**: Added `target: "local" | "public"` to `/api/tunnel/snippet`, `public_entry` / `local_endpoint` / `public_auth_ready` fields in status payloads, and end-to-end dual-channel tests in `tests/test_local_bypass.py`.
+
+---
+
 ## [v1.0.3] - 2026-12-15
 
 ### Added / 新增

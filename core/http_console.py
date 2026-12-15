@@ -410,21 +410,40 @@ def make_console_handler(service: GeminiMateService):
 
                 if route == "/api/tunnel":
                     action = str(body.get("action") or "update")
-                    prev_entry = service.auth.tunnel_config().get("entry", "local")
-                    if action in {"update", "start"}:
-                        service.auth.update_config(body)
-                    new_entry = service.auth.tunnel_config().get("entry", "local")
-                    if action == "update" and ("entry" in body and new_entry != prev_entry):
-                        service.auth.update_config({"enabled": False})
-                        status = service.tunnel.stop()
-                    elif action == "start":
+                    prev_cfg = service.auth.tunnel_config()
+                    prev_entry = prev_cfg.get("entry", "local")
+                    prev_pub = prev_cfg.get("public_entry", "quick")
+                    req_body = dict(body)
+                    if action == "start":
+                        chosen_entry = str(req_body.get("entry") or "").strip()
+                        if not chosen_entry or chosen_entry == "local":
+                            target_pub = str(req_body.get("public_entry") or prev_pub or "quick").strip()
+                            req_body["entry"] = target_pub
+                            req_body["public_entry"] = target_pub
+                        service.auth.update_config(req_body)
                         status = service.tunnel.start()
                     elif action == "stop":
-                        service.auth.update_config({"enabled": False})
+                        stop_patch: dict[str, Any] = {"enabled": False}
+                        if req_body.get("reset_to_local", True):
+                            stop_patch["entry"] = "local"
+                        service.auth.update_config(stop_patch)
                         status = service.tunnel.stop()
                     elif action == "ping":
                         service.tunnel.probe_latency()
                         status = service.tunnel.status()
+                    elif action == "update":
+                        service.auth.update_config(req_body)
+                        cur_cfg = service.auth.tunnel_config()
+                        new_entry = cur_cfg.get("entry", "local")
+                        new_pub = cur_cfg.get("public_entry", "quick")
+                        if "entry" in req_body and new_entry != prev_entry:
+                            service.auth.update_config({"enabled": False})
+                            status = service.tunnel.stop()
+                        elif "public_entry" in req_body and "entry" not in req_body and new_pub != prev_pub:
+                            service.auth.update_config({"enabled": False, "entry": "local"})
+                            status = service.tunnel.stop()
+                        else:
+                            status = service.tunnel.status()
                     else:
                         status = service.tunnel.status()
                     self._send(200, {"ok": True, "tunnel": status})
@@ -432,6 +451,17 @@ def make_console_handler(service: GeminiMateService):
 
                 if route == "/api/tunnel/snippet":
                     status = service.tunnel.status()
+                    target = str(body.get("target") or "").strip().lower()
+                    if target == "local":
+                        local_base = f"http://127.0.0.1:{service.mcp_port}"
+                        self._send(200, {"ok": True, **service.auth.local_connection_snippet(local_base)})
+                        return
+                    if target == "public":
+                        pub_base = str(status.get("public_url") or "").strip()
+                        if not pub_base:
+                            raise AuthConfigError("请先启动公网隧道或填写公网地址，再复制公网配置")
+                        self._send(200, {"ok": True, **service.auth.connection_snippet(pub_base, force_auth=True)})
+                        return
                     base_url = status.get("public_url") or f"http://127.0.0.1:{service.mcp_port}"
                     self._send(200, {"ok": True, **service.auth.connection_snippet(base_url)})
                     return

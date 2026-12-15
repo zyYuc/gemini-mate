@@ -29,7 +29,7 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 #### Option A: Download Prebuilt Release (Recommended)
 
-1. Download `GeminiMate-v1.0.3-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.0.4-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
 3. Because open-source releases are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the macOS quarantine attribute once before the first launch:
    ```bash
@@ -87,13 +87,13 @@ When you double-click `GeminiMate.app`, it automatically handles setup with zero
 
 Before connecting a client, open **Workspaces** in GeminiMate and pick your project folder.
 
-### 3.1 Local Desktop & CLI Clients (No Tunnel Required)
+### 3.1 Local Service (Always On for Desktop & CLI Clients)
 
-Open **Tunnel & Access** and keep Entry Mode set to **Local Only** (all public auth fields automatically lock off).
+Under the **Tunnel & Access** view, the left-side **Local Service** card stays online permanently with loopback zero-auth direct access (`local_bypass_auth: true` by default)—you never need to stop or toggle off a public tunnel to use local clients.
 
 #### Streamable HTTP (Recommended for Modern Clients)
 
-Click **Copy MCP URL** or **Copy JSON Config** in GeminiMate:
+Click **Copy Endpoint** or **Copy Config** inside the **Local Service** card:
 
 ```json
 {
@@ -149,7 +149,7 @@ When connecting cloud/web AI assistants to your Mac, choose any combination of *
 
 #### Concurrent Local + Public / Named Tunnel Access (`local_bypass_auth`)
 
-By default, enabling a **Quick** or **Named** tunnel requires authentication on all `/mcp` requests—including local clients hitting `http://127.0.0.1:28890/mcp`. If you want **local desktop/CLI clients (`Gemini.app`, `Claude Code`, `Cursor`) to connect passwordlessly at the same time** while keeping public tunnel traffic strictly authenticated, set `"local_bypass_auth": true` under `"tunnel"` in `~/.gemini-mate/config.json` and restart GeminiMate.
+By default since `v1.0.4`, **Local Service** stays online permanently and allows passwordless loopback requests alongside **Quick** or **Named** tunnels (`"local_bypass_auth": true` in `~/.gemini-mate/config.json`), while public tunnel traffic remains strictly authenticated. To require auth on localhost as well, set `"local_bypass_auth": false` or `"local_require_auth": true`.
 
 Local bypass is granted **only** when all 5 checks pass simultaneously:
 1. Peer TCP IP is loopback (`127.0.0.1` or `::1`)

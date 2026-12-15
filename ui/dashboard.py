@@ -391,14 +391,49 @@ body.native-mac .topbar button,body.native-mac .topbar select{-webkit-app-region
 .field-lbl{font-size:12.5px;font-weight:700;margin-bottom:4px;display:block}
 .field-hint{font-size:11px;color:var(--ink-muted);margin-top:4px;line-height:1.4}
 .seg.is-disabled{opacity:.42;pointer-events:none;filter:grayscale(.45)}
+.access-dual-grid{display:grid;grid-template-columns:minmax(270px,0.92fr) minmax(0,1.28fr);gap:14px;align-items:start;margin-bottom:14px}
+.access-card{
+  background:var(--glass-card);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  border:1px solid var(--border-glass);border-radius:var(--radius-card);
+  box-shadow:var(--highlight-inset),var(--shadow-card);overflow:hidden;
+  display:flex;flex-direction:column;
+}
+.access-card-pad{padding:16px}
+.access-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.access-icon{
+  width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--border-glass);box-shadow:var(--highlight-inset);flex-shrink:0;
+}
+.access-icon svg{width:19px;height:19px}
+.access-icon.local{background:var(--ok-soft);color:var(--ok)}
+.access-icon.public{background:var(--accent-soft);color:var(--accent)}
+.access-title{font-size:16px;font-weight:750;letter-spacing:-.02em;margin:0}
+.access-sub{font-size:12px;color:var(--ink-muted);margin-top:2px;margin-bottom:11px}
+.endpoint-box{
+  background:var(--glass-input);border:1px solid var(--divider);border-radius:10px;
+  padding:9px 12px;font-family:var(--font-mono);font-size:12px;color:var(--ink-primary);
+  word-break:break-all;line-height:1.45;margin-bottom:10px;min-height:38px;
+  display:flex;align-items:center;
+}
+.endpoint-box.is-placeholder{color:var(--ink-muted);font-family:var(--font-sans);font-size:12px}
+.access-foot-actions{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--divider);
+}
+.access-notice{
+  margin-top:10px;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.5;
+  border:1px solid var(--border-glass);background:var(--glass-input);color:var(--ink-secondary);
+}
+.access-notice.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.access-notice.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.access-notice.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
 .hero-connect-bar{
-  display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;
-  background:var(--glass-elevated);border-top:1px solid var(--divider);flex-wrap:wrap;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;flex-wrap:wrap;
 }
 .hero-left{min-width:0;flex:1;display:flex;flex-direction:column;gap:7px}
 .hero-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
 .btn-hero{
-  padding:11px 22px;font-size:14px;font-weight:700;border-radius:12px;min-height:44px;
+  padding:9px 18px;font-size:13.5px;font-weight:700;border-radius:11px;min-height:40px;
   box-shadow:0 4px 14px var(--accent-soft);display:inline-flex;align-items:center;gap:7px;
 }
 .latency-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -440,7 +475,10 @@ body.mode-magnetic .sidebar{display:none}
 body.mode-magnetic .magnetic-tabs{display:flex}
 body.mode-magnetic .main-scroll{padding:12px}
 body.mode-magnetic .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
-body.mode-magnetic .grid-2,body.mode-magnetic .swatch-grid{grid-template-columns:1fr}
+body.mode-magnetic .grid-2,body.mode-magnetic .swatch-grid,body.mode-magnetic .access-dual-grid{grid-template-columns:1fr}
+@media (max-width:740px){
+  .access-dual-grid{grid-template-columns:1fr}
+}
 @media (max-width:540px){
   .sidebar{display:none}
   .magnetic-tabs{display:flex}
@@ -538,6 +576,8 @@ const ICONS = {
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  localDevice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+  publicArrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="8 7 17 7 17 16"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
 };
 
@@ -1053,124 +1093,171 @@ function renderRules(){
 
 function buildTunnelCardHtml(tn, isCompact){
   const entry = tn.entry || "local";
+  const pubEntry = tn.public_entry || ((entry !== "local") ? entry : "quick");
   const auth = tn.auth || "url-token";
-  const isLocal = entry === "local";
-  const isExternalActive = entry === "external" && !!tn.enabled && !!tn.auth_ready && !!tn.public_url;
-  const isPubOn = isLocal ? true : (entry === "external" ? isExternalActive : !!tn.running);
+  const isExternalOn = entry === "external" && !!tn.enabled && !!tn.auth_ready && !!tn.public_url;
+  const isPubOn = entry === "external" ? isExternalOn : (entry !== "local" && !!tn.running);
   const sec = tn.secrets_masked || {};
   const lat = tn.latency || {};
 
-  const statusLampCls = isLocal ? "online" : (isPubOn ? "online" : (tn.auth_ready ? "checking" : "offline"));
-  const statusHeadline = isLocal
-    ? t("tunnel_hero_local_ok")
-    : (entry === "external"
-      ? (isExternalActive ? t("tunnel_hero_ext_on") : t("tunnel_hero_stopped"))
-      : (tn.running ? t("tunnel_hero_pub_on") : t("tunnel_hero_stopped")));
-  const effectiveUrl = isLocal ? (tn.local_url || "127.0.0.1:28890/mcp") : (tn.public_url || tn.local_url || "");
-  const subNote = isLocal ? t("tunnel_hero_local_note") : (tn.missing_reason || tn.last_error || (tn.local_url ? `Local: ${tn.local_url}` : ""));
-
+  // 左卡片：本地服务（常驻生效）
+  const localEndpoint = tn.local_endpoint || tn.local_url || "127.0.0.1:28890/mcp";
+  const localPwdless = tn.local_passwordless !== false;
+  const localBadgeCls = lat.local_ok === false ? "bad" : "ok";
+  const localBadgeTxt = lat.local_ok === false ? t("local_badge_warn") : t("local_badge_ready");
   const localLatText = STATE.tunnelPinging
     ? `${t("tunnel_lat_local")}: ${t("tunnel_lat_testing")}`
-    : (lat.local_ms != null ? `${t("tunnel_lat_local")}: ${lat.local_ms} ms` : (lat.local_ok === false ? `${t("tunnel_lat_local")}: ${t("tunnel_lat_fail")}` : `${t("tunnel_lat_local")}: --`));
+    : (lat.local_ms != null ? `${t("tunnel_lat_local")}: ${lat.local_ms} ms` : (lat.local_ok === false ? `${t("tunnel_lat_local")}: ${lat.local_error || t("tunnel_lat_fail")}` : `${t("tunnel_lat_local")}: --`));
   const localLatCls = lat.local_ok === true ? "ok" : (lat.local_ok === false ? "bad" : "");
-  const showPubLat = !isLocal && isPubOn && !!tn.public_url;
-  const pubLatText = STATE.tunnelPinging
-    ? `${t("tunnel_lat_pub")}: ${t("tunnel_lat_testing")}`
-    : (lat.public_ms != null ? `${t("tunnel_lat_pub")}: ${lat.public_ms} ms` : (lat.public_ok === false ? `${t("tunnel_lat_pub")}: ${lat.public_error || t("tunnel_lat_fail")}` : `${t("tunnel_lat_pub")}: --`));
-  const pubLatCls = lat.public_ok === true ? "ok" : (lat.public_ok === false ? "bad" : "");
 
-  const authSegHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">` +
-    (isLocal ? `<span class="badge">${esc(t("tunnel_auth_local_off"))}</span>` : "") +
-    `<div class="seg ${isLocal?"is-disabled":""}">` +
-    [["url-token","auth_url_token"],["bearer","auth_bearer"],["basic","auth_basic"],["oauth","auth_oauth"]].map(([v,k]) =>
-      `<button type="button" class="${(!isLocal && auth===v)?"on":""}" data-auth="${v}" ${isLocal?"disabled":""}>${esc(t(k))}</button>`
-    ).join("") +
-    `</div></div>`;
+  const localCardHtml = `<section class="access-card" id="localAccessCard">` +
+    `<div class="access-card-pad">` +
+    `<div class="access-card-top"><span class="access-icon local">${ICONS.localDevice}</span><span class="badge ${localBadgeCls}">● ${esc(localBadgeTxt)}</span></div>` +
+    `<h2 class="access-title">${esc(t("local_card_title"))}</h2>` +
+    `<div class="access-sub">${esc(t("local_card_sub"))}</div>` +
+    `<div class="endpoint-box">${esc(localEndpoint)}</div>` +
+    `<div class="row-sub" style="margin:0 0 10px 0">${esc(localPwdless ? t("local_status_direct") : t("local_status_guarded"))}</div>` +
+    `<div class="latency-row" style="margin-bottom:12px"><span class="latency-pill ${localLatCls}"><span class="status-dot ${localLatCls}"></span><span>${esc(localLatText)}</span></span></div>` +
+    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+    `<button type="button" class="btn primary sm" id="btnCopyLocalUrl">${ICONS.copy}<span>${esc(t("btn_copy_endpoint"))}</span></button>` +
+    `<button type="button" class="btn sm" id="btnPingLocal" ${STATE.tunnelPinging?"disabled":""}>${esc(STATE.tunnelPinging?t("tunnel_lat_testing"):t("tunnel_lat_ping"))}</button>` +
+    `</div>` +
+    `<div class="access-foot-actions">` +
+    `<button type="button" class="btn sm" id="btnCopyLocalCfg">${ICONS.copy}<span>${esc(t("btn_copy_config"))}</span></button>` +
+    `<button type="button" class="tool-btn-link" id="btnViewLocalCfg">${esc(t("btn_view_config"))}</button>` +
+    `</div>` +
+    `</div></section>`;
+
+  // 右卡片：公网访问（三选一）
+  let pubBadgeCls = "";
+  let pubBadgeTxt = t("pub_badge_off");
+  if(isPubOn){
+    if(lat.public_ok === true){
+      pubBadgeCls = "ok";
+      pubBadgeTxt = lat.public_ms != null ? `${t("pub_badge_verified")} · ${lat.public_ms} ms` : t("pub_badge_verified");
+    } else if(lat.public_ok === false){
+      pubBadgeCls = "bad";
+      pubBadgeTxt = t("pub_badge_err");
+    } else {
+      pubBadgeCls = "warn";
+      pubBadgeTxt = t("pub_badge_unverified");
+    }
+  }
+
+  let pubPh = t("pub_url_quick_ph");
+  if(pubEntry === "named") pubPh = t("pub_url_named_ph");
+  else if(pubEntry === "external") pubPh = t("pub_url_ext_ph");
+  const pubDisplayEndpoint = tn.public_url ? (tn.public_url.replace(/\/+$/, "") + "/mcp") : "";
+
+  const pubEntrySeg = `<div class="seg">${[["quick","entry_quick"],["named","entry_named"],["external","entry_external"]].map(([v,k]) => `<button type="button" class="${pubEntry===v?"on":""}" data-pubentry="${v}">${esc(t(k))}</button>`).join("")}</div>`;
+  const authSegHtml = `<div class="seg">${[["url-token","auth_url_token"],["bearer","auth_bearer"],["basic","auth_basic"],["oauth","auth_oauth"]].map(([v,k]) => `<button type="button" class="${auth===v?"on":""}" data-auth="${v}">${esc(t(k))}</button>`).join("")}</div>`;
 
   let entryFieldsHtml = "";
-  if(entry === "named"){
-    entryFieldsHtml = `<div class="card-pad grid-2" style="border-bottom:1px solid var(--divider)">` +
+  if(pubEntry === "named"){
+    entryFieldsHtml = `<div class="card-pad grid-2" style="padding:12px 0;border-bottom:1px solid var(--divider)">` +
       `<div><label class="field-lbl">${esc(t("tunnel_named_name_lbl"))}</label><input class="input" id="tnName" value="${esc(tn.tunnel_name||"")}" placeholder="geminimate"></div>` +
       `<div><label class="field-lbl">${esc(t("tunnel_named_host_lbl"))}</label><input class="input" id="tnHost" value="${esc(tn.public_hostname||"")}" placeholder="mcp.example.com"></div>` +
       `<div style="grid-column:1 / -1"><label class="field-lbl">${esc(t("tunnel_named_cred_lbl"))}</label><div style="display:flex;gap:8px"><input class="input mono" id="tnCred" value="${esc(tn.credentials_file||"")}" placeholder="~/.cloudflared/tunnel-id.json"><button type="button" class="btn sm" id="btnPickCred">${esc(t("pick_file"))}</button><button type="button" class="btn sm" id="btnSaveTunnel">${esc(t("tunnel_save_cfg"))}</button></div></div>` +
       (!tn.cloudflared_available ? `<div style="grid-column:1 / -1"><span class="badge warn">${esc(t("tunnel_cf_missing"))}</span></div>` : "") +
       `</div>`;
-  } else if(entry === "external"){
-    entryFieldsHtml = `<div class="card-pad" style="border-bottom:1px solid var(--divider)">` +
+  } else if(pubEntry === "external"){
+    entryFieldsHtml = `<div style="padding:12px 0;border-bottom:1px solid var(--divider)">` +
       `<label class="field-lbl">${esc(t("tunnel_ext_url_lbl"))}</label>` +
       `<div style="display:flex;gap:8px"><input class="input mono" id="tnExtUrl" value="${esc(tn.external_url||"")}" placeholder="mcp.example.com"><button type="button" class="btn sm" id="btnSaveTunnel">${esc(t("tunnel_save_cfg"))}</button></div>` +
       `</div>`;
-  } else if(entry === "quick" && !tn.cloudflared_available){
-    entryFieldsHtml = `<div class="card-pad" style="border-bottom:1px solid var(--divider)"><span class="badge warn">${esc(t("tunnel_cf_missing"))}</span></div>`;
+  } else if(!tn.cloudflared_available){
+    entryFieldsHtml = `<div style="padding:10px 0;border-bottom:1px solid var(--divider)"><span class="badge warn">${esc(t("tunnel_cf_missing"))}</span></div>`;
   }
 
   let authFieldsHtml = "";
-  if(!isLocal){
-    if(auth === "url-token" || auth === "bearer"){
-      const maskedTok = auth === "url-token" ? (sec.url_token || "") : (sec.bearer_token || "");
-      authFieldsHtml = `<div class="row" style="background:var(--glass-input)">` +
-        `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ok mono">${esc(maskedTok || "••••••••")}</span><span class="row-sub" style="margin:0">${esc(t("tunnel_token_ready_hint"))}</span></div>` +
-        `<button type="button" class="btn sm" id="btnRotate">${esc(t("tunnel_rotate"))}</button></div>`;
-    } else if(auth === "basic"){
-      authFieldsHtml = `<div class="card-pad grid-2" style="background:var(--glass-input);border-bottom:1px solid var(--divider)">` +
-        `<div><label class="field-lbl">${esc(t("tunnel_basic_user_lbl"))}</label><input class="input" id="tnBasicUser" value="${esc(sec.basic_username||"geminimate")}" placeholder="geminimate"></div>` +
-        `<div><label class="field-lbl">${esc(t("tunnel_basic_pwd_lbl"))}</label><div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnBasicPass" type="${STATE.showBasicPwd?"text":"password"}" placeholder="${sec.has_basic_password?"•••••••• (leave blank to keep)":"new password"}"><button type="button" class="input-icon-btn" id="btnToggleBasicPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div></div>` +
-        `</div>`;
-    } else if(auth === "oauth"){
-      authFieldsHtml = `<div class="card-pad" style="background:var(--glass-input);border-bottom:1px solid var(--divider)">` +
-        `<label class="field-lbl">${esc(t("tunnel_oauth_pwd_lbl"))}</label>` +
-        `<div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnOauthPass" type="${STATE.showOauthPwd?"text":"password"}" placeholder="${sec.has_oauth_password?"•••••••• (leave blank to keep)":"OAuth password"}"><button type="button" class="input-icon-btn" id="btnToggleOauthPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div>` +
-        `</div>`;
-    }
+  if(auth === "url-token" || auth === "bearer"){
+    const maskedTok = auth === "url-token" ? (sec.url_token || "") : (sec.bearer_token || "");
+    authFieldsHtml = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--divider);flex-wrap:wrap">` +
+      `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ok mono">${esc(maskedTok || "••••••••")}</span><span class="row-sub" style="margin:0">${esc(t("tunnel_token_ready_hint"))}</span></div>` +
+      `<button type="button" class="btn sm" id="btnRotate">${esc(t("tunnel_rotate"))}</button></div>`;
+  } else if(auth === "basic"){
+    authFieldsHtml = `<div class="grid-2" style="padding:10px 0;border-bottom:1px solid var(--divider)">` +
+      `<div><label class="field-lbl">${esc(t("tunnel_basic_user_lbl"))}</label><input class="input" id="tnBasicUser" value="${esc(sec.basic_username||"geminimate")}" placeholder="geminimate"></div>` +
+      `<div><label class="field-lbl">${esc(t("tunnel_basic_pwd_lbl"))}</label><div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnBasicPass" type="${STATE.showBasicPwd?"text":"password"}" placeholder="${sec.has_basic_password?"•••••••• (leave blank to keep)":"new password"}"><button type="button" class="input-icon-btn" id="btnToggleBasicPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div></div>` +
+      `</div>`;
+  } else if(auth === "oauth"){
+    authFieldsHtml = `<div style="padding:10px 0;border-bottom:1px solid var(--divider)">` +
+      `<label class="field-lbl">${esc(t("tunnel_oauth_pwd_lbl"))}</label>` +
+      `<div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnOauthPass" type="${STATE.showOauthPwd?"text":"password"}" placeholder="${sec.has_oauth_password?"•••••••• (leave blank to keep)":"OAuth password"}"><button type="button" class="input-icon-btn" id="btnToggleOauthPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div>` +
+      `</div>`;
   }
 
   let heroActionBtn = "";
-  if(entry === "quick"){
+  if(pubEntry === "quick"){
     if(STATE.tunnelStarting){
       heroActionBtn = `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" disabled>⏳ ${esc(t("tunnel_btn_starting"))}</button>`;
     } else {
-      heroActionBtn = tn.running
+      heroActionBtn = (entry === "quick" && tn.running)
         ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_quick"))}</button>`
         : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel">▶ ${esc(t("tunnel_btn_start_quick"))}</button>`;
     }
-  } else if(entry === "named"){
-    heroActionBtn = tn.running
+  } else if(pubEntry === "named"){
+    heroActionBtn = (entry === "named" && tn.running)
       ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_named"))}</button>`
       : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" ${STATE.tunnelStarting?"disabled":""}>▶ ${esc(t("tunnel_btn_start_named"))}</button>`;
-  } else if(entry === "external"){
-    heroActionBtn = isExternalActive
+  } else {
+    heroActionBtn = isExternalOn
       ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_ext"))}</button>`
       : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" ${STATE.tunnelStarting?"disabled":""}>▶ ${esc(t("tunnel_btn_start_ext"))}</button>`;
-  } else {
-    heroActionBtn = `<button type="button" class="btn primary btn-hero" id="btnCopyCfg">${ICONS.copy}<span>${esc(t("tunnel_copy_cfg"))}</span></button>`;
+  }
+
+  const pubLatText = STATE.tunnelPinging
+    ? `${t("tunnel_lat_pub")}: ${t("tunnel_lat_testing")}`
+    : (lat.public_ms != null ? `${t("tunnel_lat_pub")}: ${lat.public_ms} ms` : (lat.public_ok === false ? `${t("tunnel_lat_pub")}: ${lat.public_error || t("tunnel_lat_fail")}` : `${t("tunnel_lat_pub")}: --`));
+  const pubLatCls = lat.public_ok === true ? "ok" : (lat.public_ok === false ? "bad" : "");
+
+  let noticeCls = "";
+  let noticeText = t("pub_notice_off");
+  if(tn.public_missing_reason || tn.last_error){
+    noticeCls = "bad";
+    noticeText = tn.public_missing_reason || tn.last_error;
+  } else if(isPubOn){
+    if(lat.public_ok === true){
+      noticeCls = "ok";
+      noticeText = t("pub_notice_verified");
+    } else if(lat.public_ok === false){
+      noticeCls = "bad";
+      noticeText = lat.public_error || t("pub_notice_err");
+    } else {
+      noticeCls = "warn";
+      noticeText = t("pub_notice_unverified");
+    }
   }
 
   const logsHtml = !isCompact && STATE.showTunnelLogs && (tn.logs || []).length
-    ? `<div class="card-pad" style="padding-top:10px;border-top:1px solid var(--divider)"><div class="diff-box">${esc((tn.logs || []).join("\n"))}</div></div>` : "";
+    ? `<div style="margin-top:10px"><div class="diff-box">${esc((tn.logs || []).join("\n"))}</div></div>` : "";
 
-  return `<div class="card">` +
-    `<div class="row"><div class="row-title">${esc(t("tunnel_entry"))}</div><div class="seg">${[["local","entry_local"],["quick","entry_quick"],["named","entry_named"],["external","entry_external"]].map(([v,k]) => `<button type="button" class="${entry===v?"on":""}" data-entry="${v}">${esc(t(k))}</button>`).join("")}</div></div>` +
-    `<div class="row"><div class="row-title">${esc(t("tunnel_auth"))}</div>${authSegHtml}</div>` +
+  const publicCardHtml = `<section class="access-card" id="publicAccessCard">` +
+    `<div class="access-card-pad">` +
+    `<div class="access-card-top"><span class="access-icon public">${ICONS.publicArrow}</span><span class="badge ${pubBadgeCls}">● ${esc(pubBadgeTxt)}</span></div>` +
+    `<h2 class="access-title">${esc(t("pub_card_title"))}</h2>` +
+    `<div class="access-sub">${esc(t("pub_card_sub"))}</div>` +
+    `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--divider);flex-wrap:wrap"><span class="field-lbl" style="margin:0">${esc(t("tunnel_entry"))}</span>${pubEntrySeg}</div>` +
+    `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--divider);flex-wrap:wrap"><span class="field-lbl" style="margin:0">${esc(t("tunnel_auth"))}</span>${authSegHtml}</div>` +
     entryFieldsHtml +
     authFieldsHtml +
+    `<div style="margin-top:12px" class="endpoint-box ${pubDisplayEndpoint?"":"is-placeholder"}">${esc(pubDisplayEndpoint || pubPh)}</div>` +
+    (isPubOn ? `<div class="latency-row" style="margin-bottom:8px"><span class="latency-pill ${pubLatCls}"><span class="status-dot ${pubLatCls}"></span><span>${esc(pubLatText)}</span></span></div>` : "") +
     `<div class="hero-connect-bar">` +
-    `<div class="hero-left">` +
-    `<div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="lamp-dot ${statusLampCls}"></span><strong style="font-size:14.5px">${esc(statusHeadline)}</strong></div>` +
-    `<div class="mono" style="font-size:12.5px;color:var(--ink-secondary);word-break:break-all">${esc(effectiveUrl)}</div>` +
-    (subNote ? `<div class="row-sub" style="margin:0">${esc(subNote)}</div>` : "") +
-    `<div class="latency-row">` +
-    `<span class="latency-pill ${localLatCls}"><span class="status-dot ${localLatCls}"></span><span>${esc(localLatText)}</span></span>` +
-    (showPubLat ? `<span class="latency-pill ${pubLatCls}"><span class="status-dot ${pubLatCls}"></span><span>${esc(pubLatText)}</span></span>` : "") +
-    `<button type="button" class="btn sm" id="btnPingTunnel" ${STATE.tunnelPinging?"disabled":""}>${esc(STATE.tunnelPinging?t("tunnel_lat_testing"):t("tunnel_lat_ping"))}</button>` +
-    `</div></div>` +
-    `<div class="hero-right">` +
     heroActionBtn +
-    `<button type="button" class="btn sm" id="btnCopyUrl">${ICONS.copy}<span>${esc(t("tunnel_copy_url"))}</span></button>` +
-    (!isLocal ? `<button type="button" class="btn sm" id="btnCopyCfg">${esc(t("tunnel_copy_cfg"))}</button>` : "") +
-    (!isCompact && (tn.logs||[]).length ? `<button type="button" class="btn sm" id="btnToggleTunnelLogs">${esc(t("tunnel_logs"))}</button>` : "") +
-    `</div></div>` +
+    `<button type="button" class="btn sm" id="btnCopyPubUrl" ${tn.public_url?"":"disabled"}>${ICONS.copy}<span>${esc(t("btn_copy_endpoint"))}</span></button>` +
+    `</div>` +
+    `<div class="access-foot-actions">` +
+    `<button type="button" class="btn sm" id="btnCopyPubCfg" ${tn.public_url?"":"disabled"}>${ICONS.copy}<span>${esc(t("btn_copy_config"))}</span></button>` +
+    `<button type="button" class="tool-btn-link" id="btnViewPubCfg" ${tn.public_url?"":"disabled"}>${esc(t("btn_view_config"))}</button>` +
+    `<button type="button" class="btn warn sm" id="btnCheckPub" ${(!isPubOn || STATE.tunnelPinging)?"disabled":""}>${esc(STATE.tunnelPinging?t("tunnel_lat_testing"):t("btn_check_public"))}</button>` +
+    (!isCompact && (tn.logs||[]).length ? `<button type="button" class="tool-btn-link" id="btnToggleTunnelLogs">${esc(t("tunnel_logs"))}</button>` : "") +
+    `</div>` +
+    `<div class="access-notice ${noticeCls}">${esc(noticeText)}</div>` +
     logsHtml +
-    `</div>`;
+    `</div></section>`;
+
+  return `<div class="access-dual-grid">${localCardHtml}${publicCardHtml}</div>`;
 }
 
 function buildTunnelTutorialHtml(tn){
@@ -1225,8 +1312,10 @@ function probeTunnelLatency(silent){
   if(STATE.tunnelPinging) return Promise.resolve();
   STATE.tunnelPinging = true;
   STATE.tunnelPingedAt = Date.now();
-  const pingBtn = $("#btnPingTunnel");
-  if(pingBtn){ pingBtn.disabled = true; pingBtn.textContent = t("tunnel_lat_testing"); }
+  ["#btnPingLocal", "#btnCheckPub"].forEach(sel => {
+    const b = $(sel);
+    if(b){ b.disabled = true; b.textContent = t("tunnel_lat_testing"); }
+  });
   return postApi("/api/tunnel", {action:"ping"})
     .then(res => { if(STATE.data && res && res.tunnel) STATE.data.tunnel = res.tunnel; })
     .catch(err => { if(!silent) showToast(err.message, true); })
@@ -1248,13 +1337,17 @@ function bindTunnelHandlers(panel){
     if($("#tnOauthPass") && $("#tnOauthPass").value) body.oauth_password = $("#tnOauthPass").value;
     return body;
   }
+  function currentPubEntry(){
+    const tn = (STATE.data && STATE.data.tunnel) || {};
+    return tn.public_entry || ((tn.entry && tn.entry !== "local") ? tn.entry : "quick");
+  }
   if($("#btnPickCred")) $("#btnPickCred").onclick = () => pickPath("file", "tunnel_cred");
   if($("#btnToggleBasicPwd")) $("#btnToggleBasicPwd").onclick = () => { STATE.showBasicPwd = !STATE.showBasicPwd; renderSection(); };
   if($("#btnToggleOauthPwd")) $("#btnToggleOauthPwd").onclick = () => { STATE.showOauthPwd = !STATE.showOauthPwd; renderSection(); };
-  panel.querySelectorAll("[data-entry]").forEach(b => {
+  panel.querySelectorAll("[data-pubentry]").forEach(b => {
     b.onclick = () => runAction(b, async () => {
-      STATE.tunnelTutTab = b.dataset.entry;
-      await postApi("/api/tunnel", {action:"update", entry:b.dataset.entry});
+      STATE.tunnelTutTab = b.dataset.pubentry;
+      await postApi("/api/tunnel", {action:"update", public_entry:b.dataset.pubentry});
       await refreshAll();
     });
   });
@@ -1279,7 +1372,8 @@ function bindTunnelHandlers(panel){
     const startBtn = $("#btnStartTunnel");
     if(startBtn){ startBtn.disabled = true; startBtn.textContent = "⏳ " + t("tunnel_btn_starting"); }
     try{
-      await postApi("/api/tunnel", {action:"start", ...collectBody()});
+      const pubMode = currentPubEntry();
+      await postApi("/api/tunnel", {action:"start", entry:pubMode, public_entry:pubMode, ...collectBody()});
       STATE.tunnelStarting = false;
       showToast(t("tunnel_started_ok"));
       await refreshAll();
@@ -1291,19 +1385,34 @@ function bindTunnelHandlers(panel){
     }
   });
   if($("#btnStopTunnel")) $("#btnStopTunnel").onclick = () => runAction($("#btnStopTunnel"), async () => {
-    await postApi("/api/tunnel", {action:"stop"});
+    await postApi("/api/tunnel", {action:"stop", reset_to_local:true});
     await refreshAll();
   });
-  if($("#btnPingTunnel")) $("#btnPingTunnel").onclick = () => probeTunnelLatency(false);
-  if($("#btnCopyUrl")) $("#btnCopyUrl").onclick = () => runAction($("#btnCopyUrl"), async () => {
-    const snip = await postApi("/api/tunnel/snippet", {});
+  if($("#btnPingLocal")) $("#btnPingLocal").onclick = () => probeTunnelLatency(false);
+  if($("#btnCheckPub")) $("#btnCheckPub").onclick = () => probeTunnelLatency(false);
+  const openCfgModal = (titleKey, targetName) => runAction(null, async () => {
+    const snip = await postApi("/api/tunnel/snippet", {target: targetName});
+    copyText(snip.json);
+    openModal(t(titleKey), `<div class="row-sub mono" style="margin-bottom:8px">${esc(snip.endpoint)}</div><textarea rows="8" readonly class="mono">${esc(snip.json)}</textarea>`);
+  });
+  if($("#btnCopyLocalUrl")) $("#btnCopyLocalUrl").onclick = () => runAction($("#btnCopyLocalUrl"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {target:"local"});
     copyText(snip.endpoint);
   });
-  if($("#btnCopyCfg")) $("#btnCopyCfg").onclick = () => runAction($("#btnCopyCfg"), async () => {
-    const snip = await postApi("/api/tunnel/snippet", {});
+  if($("#btnCopyLocalCfg")) $("#btnCopyLocalCfg").onclick = () => runAction($("#btnCopyLocalCfg"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {target:"local"});
     copyText(snip.json);
-    openModal(t("tunnel_copy_cfg"), `<div class="row-sub mono" style="margin-bottom:8px">${esc(snip.endpoint)}</div><textarea rows="8" readonly class="mono">${esc(snip.json)}</textarea>`);
   });
+  if($("#btnViewLocalCfg")) $("#btnViewLocalCfg").onclick = () => openCfgModal("local_card_title", "local");
+  if($("#btnCopyPubUrl")) $("#btnCopyPubUrl").onclick = () => runAction($("#btnCopyPubUrl"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {target:"public"});
+    copyText(snip.endpoint);
+  });
+  if($("#btnCopyPubCfg")) $("#btnCopyPubCfg").onclick = () => runAction($("#btnCopyPubCfg"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {target:"public"});
+    copyText(snip.json);
+  });
+  if($("#btnViewPubCfg")) $("#btnViewPubCfg").onclick = () => openCfgModal("pub_card_title", "public");
   if($("#btnToggleTunnelLogs")) $("#btnToggleTunnelLogs").onclick = () => {
     STATE.showTunnelLogs = !STATE.showTunnelLogs;
     renderSection();
@@ -1352,7 +1461,10 @@ function renderTunnel(){
   if(STATE.magnetic){ renderQuickControls(); return; }
   const panel = $("#mainPanel");
   const tn = (STATE.data && STATE.data.tunnel) || {};
-  panel.innerHTML = secHeader("nav_tunnel", "tunnel_help") + buildTunnelCardHtml(tn, false) + buildTunnelTutorialHtml(tn);
+  panel.innerHTML = secHeader("nav_tunnel", "tunnel_help") +
+    `<div class="row-sub" style="margin:-6px 0 12px 0">${esc(t("tunnel_page_sub"))}</div>` +
+    buildTunnelCardHtml(tn, false) +
+    buildTunnelTutorialHtml(tn);
   bindTunnelHandlers(panel);
   if(!STATE.tunnelPinging && (Date.now() - STATE.tunnelPingedAt > 30000)){
     probeTunnelLatency(true);

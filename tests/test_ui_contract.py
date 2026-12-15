@@ -46,6 +46,7 @@ class UiContractTests(unittest.TestCase):
             "openAddSkillModal", "openSshModal", "modalHelpBtn", ".host-grid",
             ".lamp-dot.online", ".lamp-dot.offline", "btnSkillsHelp", "btnMcpsHelp",
             "btn-hero", "is-disabled", "tunnelTutorialCard", "latency-pill",
+            "localAccessCard", "publicAccessCard", "btnCopyLocalUrl", "btnCopyPubUrl", "btnCheckPub",
         ):
             self.assertIn(token, html_doc)
         self.assertNotIn("oauth_srv_active", html_doc)

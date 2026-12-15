@@ -87,11 +87,12 @@ class TunnelManager:
             logs = list(self._logs)
             latency = dict(self._latency_cache)
         cfg = self.auth.tunnel_config()
-        if cfg.get("entry") == "external" and cfg.get("external_url"):
+        effective_pub_entry = cfg.get("entry") if cfg.get("entry") in ("quick", "named", "external") else cfg.get("public_entry", "quick")
+        if effective_pub_entry == "external" and cfg.get("external_url"):
             public_url = str(cfg.get("external_url")).rstrip("/")
-        elif cfg.get("entry") == "named" and cfg.get("public_hostname"):
+        elif effective_pub_entry == "named" and cfg.get("public_hostname"):
             host = str(cfg.get("public_hostname")).strip()
-            public_url = host if host.startswith(("http://", "https://")) else f"https://{host}"
+            public_url = (host if host.startswith(("http://", "https://")) else f"https://{host}").rstrip("/")
         state = self.auth.public_status(public_url=public_url, mcp_port=self.mcp_port)
         state.update(
             {
@@ -263,7 +264,7 @@ class TunnelManager:
 
     def probe_latency(self) -> dict[str, Any]:
         local_base = f"http://127.0.0.1:{self.mcp_port}"
-        l_url, l_body, l_hdrs, l_codes = self.auth.internal_probe_request(local_base)
+        l_url, l_body, l_hdrs, l_codes = self.auth.internal_probe_request(local_base, local_direct=True)
         local_ok, local_ms, local_err = self._measure_endpoint(l_url, l_body, l_hdrs, l_codes, bypass_proxy=True, timeout=3.0)
 
         st = self.status()
@@ -274,7 +275,7 @@ class TunnelManager:
         pub_ms: float | None = None
         pub_err = ""
         if entry != "local" and pub_active:
-            p_url, p_body, p_hdrs, p_codes = self.auth.internal_probe_request(pub_url)
+            p_url, p_body, p_hdrs, p_codes = self.auth.internal_probe_request(pub_url, local_direct=False)
             pub_ok, pub_ms, pub_err = self._measure_endpoint(
                 p_url, p_body, p_hdrs, p_codes, bypass_proxy=self._is_local_url(p_url), timeout=6.0
             )
@@ -429,7 +430,12 @@ class TunnelManager:
             cfg = self.auth.tunnel_config()
             entry = cfg.get("entry", "local")
             if entry == "local":
-                raise AuthConfigError("当前为仅本地模式，请先切换到临时隧道或固定隧道")
+                target_entry = str(cfg.get("public_entry") or "quick")
+                if target_entry not in ("quick", "named", "external"):
+                    target_entry = "quick"
+                self.auth.update_config({"entry": target_entry})
+                cfg = self.auth.tunnel_config()
+                entry = cfg.get("entry", "quick")
             self.auth.validate_public_requirements(cfg)
 
             if (

@@ -21,6 +21,7 @@ from .storage import data_root, load_config, load_json, save_json, update_config
 
 
 ENTRY_MODES = ("local", "quick", "named", "external")
+PUBLIC_ENTRY_MODES = ("quick", "named", "external")
 AUTH_MODES = ("url-token", "bearer", "basic", "oauth")
 OAUTH_CODE_TTL_SECONDS = 300
 OAUTH_TOKEN_TTL_SECONDS = 24 * 60 * 60
@@ -220,10 +221,13 @@ class AuthGateway:
         config = load_config()
         tunnel = dict(config.get("tunnel") or {})
         tunnel.setdefault("entry", "local")
+        default_pub = tunnel.get("entry") if tunnel.get("entry") in PUBLIC_ENTRY_MODES else "quick"
+        tunnel.setdefault("public_entry", default_pub)
         tunnel.setdefault("auth", "url-token")
         tunnel.setdefault("enabled", False)
         tunnel.setdefault("local_require_auth", False)
-        tunnel.setdefault("local_bypass_auth", False)
+        tunnel.setdefault("local_bypass_auth", True)
+        tunnel.setdefault("dual_channel_migrated", True)
         tunnel.setdefault("tunnel_name", "")
         tunnel.setdefault("credentials_file", "")
         tunnel.setdefault("public_hostname", "")
@@ -235,19 +239,29 @@ class AuthGateway:
             config = load_config()
             tunnel = dict(config.get("tunnel") or {})
             tunnel.setdefault("entry", "local")
+            default_pub = tunnel.get("entry") if tunnel.get("entry") in PUBLIC_ENTRY_MODES else "quick"
+            tunnel.setdefault("public_entry", default_pub)
             tunnel.setdefault("auth", "url-token")
             tunnel.setdefault("enabled", False)
             tunnel.setdefault("local_require_auth", False)
-            tunnel.setdefault("local_bypass_auth", False)
+            tunnel.setdefault("local_bypass_auth", True)
+            tunnel["dual_channel_migrated"] = True
             tunnel.setdefault("tunnel_name", "")
             tunnel.setdefault("credentials_file", "")
             tunnel.setdefault("public_hostname", "")
             tunnel.setdefault("external_url", "")
+            if "public_entry" in payload:
+                pub_entry = str(payload["public_entry"]).strip()
+                if pub_entry not in PUBLIC_ENTRY_MODES:
+                    raise AuthConfigError(f"不支持的公网入口模式：{pub_entry}")
+                tunnel["public_entry"] = pub_entry
             if "entry" in payload:
                 entry = str(payload["entry"]).strip()
                 if entry not in ENTRY_MODES:
                     raise AuthConfigError(f"不支持的入口模式：{entry}")
                 tunnel["entry"] = entry
+                if entry in PUBLIC_ENTRY_MODES and "public_entry" not in payload:
+                    tunnel["public_entry"] = entry
             if "auth" in payload:
                 auth = str(payload["auth"]).strip()
                 if auth not in AUTH_MODES:
@@ -297,10 +311,12 @@ class AuthGateway:
         self,
         tunnel: dict[str, Any] | None = None,
         secrets_data: dict[str, Any] | None = None,
+        *,
+        entry_override: str | None = None,
     ) -> None:
         cfg = tunnel or self.tunnel_config()
         sec = secrets_data or self._ensure_secrets()
-        entry = cfg.get("entry", "local")
+        entry = entry_override or cfg.get("entry", "local")
         if entry == "local":
             return
         auth = cfg.get("auth")
@@ -331,10 +347,25 @@ class AuthGateway:
         cfg = self.tunnel_config()
         return cfg.get("entry", "local") != "local" or bool(cfg.get("local_require_auth"))
 
+    def is_local_direct_passwordless(self, cfg: dict[str, Any] | None = None) -> bool:
+        """判断当前配置下本机回环直连是否免密放行（external 网关运行期间除外）。"""
+        actual = cfg or self.tunnel_config()
+        if actual.get("local_require_auth"):
+            return False
+        entry = actual.get("entry", "local")
+        if entry == "local":
+            return True
+        if entry == "external":
+            return False
+        return bool(actual.get("local_bypass_auth", True))
+
     def public_status(self, public_url: str | None = None, mcp_port: int = 28890) -> dict[str, Any]:
         cfg = self.tunnel_config()
         sec = self._ensure_secrets()
         auth = cfg.get("auth", "url-token")
+        pub_entry = cfg.get("public_entry") if cfg.get("public_entry") in PUBLIC_ENTRY_MODES else (
+            cfg.get("entry") if cfg.get("entry") in PUBLIC_ENTRY_MODES else "quick"
+        )
         ready = True
         missing_reason = ""
         if cfg.get("entry", "local") != "local":
@@ -343,20 +374,35 @@ class AuthGateway:
             except AuthConfigError as error:
                 ready = False
                 missing_reason = str(error)
+        pub_ready = True
+        pub_missing_reason = ""
+        try:
+            self.validate_public_requirements(cfg, sec, entry_override=pub_entry)
+        except AuthConfigError as error:
+            pub_ready = False
+            pub_missing_reason = str(error)
+        local_base = f"http://127.0.0.1:{mcp_port}"
+        local_snippet = self.local_connection_snippet(local_base)
         return {
             "entry": cfg.get("entry", "local"),
+            "public_entry": pub_entry,
             "auth": auth,
             "enabled": bool(cfg.get("enabled")),
+            "local_always_on": True,
             "local_require_auth": bool(cfg.get("local_require_auth")),
-            "local_bypass_auth": bool(cfg.get("local_bypass_auth")),
+            "local_bypass_auth": bool(cfg.get("local_bypass_auth", True)),
+            "local_passwordless": self.is_local_direct_passwordless(cfg),
             "tunnel_name": cfg.get("tunnel_name", ""),
             "credentials_file": cfg.get("credentials_file", ""),
             "public_hostname": cfg.get("public_hostname", ""),
             "external_url": cfg.get("external_url", ""),
             "public_url": public_url or "",
-            "local_url": f"http://127.0.0.1:{mcp_port}/mcp",
+            "local_url": f"{local_base}/mcp",
+            "local_endpoint": local_snippet["endpoint"],
             "auth_ready": ready,
             "missing_reason": missing_reason,
+            "public_auth_ready": pub_ready,
+            "public_missing_reason": pub_missing_reason,
             "secrets_masked": {
                 "url_token": mask_secret(sec.get("url_token")),
                 "bearer_token": mask_secret(sec.get("bearer_token")),
@@ -366,12 +412,29 @@ class AuthGateway:
             },
         }
 
-    def connection_snippet(self, base_url: str) -> dict[str, Any]:
+    def local_connection_snippet(self, local_base_url: str) -> dict[str, Any]:
+        """生成左侧「本地服务」专用连接配置：满足免密条件时始终输出纯回环 /mcp。"""
+        clean_base = local_base_url.rstrip("/")
+        if self.is_local_direct_passwordless():
+            endpoint = f"{clean_base}/mcp"
+            snippet = {"mcpServers": {"geminimate": {"url": endpoint}}}
+            return {
+                "endpoint": endpoint,
+                "auth": "none",
+                "passwordless": True,
+                "json": json.dumps(snippet, ensure_ascii=False, indent=2),
+            }
+        data = self.connection_snippet(clean_base, force_auth=True)
+        data["passwordless"] = False
+        return data
+
+    def connection_snippet(self, base_url: str, *, force_auth: bool = False) -> dict[str, Any]:
         cfg = self.tunnel_config()
         sec = self._ensure_secrets()
         auth = cfg.get("auth", "url-token")
         clean_base = base_url.rstrip("/")
-        if not self.auth_enforced():
+        enforced = True if force_auth else self.auth_enforced()
+        if not enforced:
             endpoint = f"{clean_base}/mcp"
             snippet = {"mcpServers": {"geminimate": {"url": endpoint}}}
             return {"endpoint": endpoint, "auth": "none", "json": json.dumps(snippet, ensure_ascii=False, indent=2)}
@@ -404,7 +467,9 @@ class AuthGateway:
         snippet = {"mcpServers": {"geminimate": {"url": endpoint, "auth": "oauth2"}}}
         return {"endpoint": endpoint, "auth": auth, "json": json.dumps(snippet, ensure_ascii=False, indent=2)}
 
-    def internal_probe_request(self, base_url: str) -> tuple[str, bytes | None, dict[str, str], set[int]]:
+    def internal_probe_request(
+        self, base_url: str, *, local_direct: bool = False
+    ) -> tuple[str, bytes | None, dict[str, str], set[int]]:
         clean_base = base_url.rstrip("/")
         ping_body = b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}'
         headers = {
@@ -412,6 +477,8 @@ class AuthGateway:
             "Accept": "application/json",
             "User-Agent": "GeminiMate/1.0",
         }
+        if local_direct and self.is_local_direct_passwordless():
+            return f"{clean_base}/mcp", ping_body, headers, {200}
         if not self.auth_enforced():
             return f"{clean_base}/mcp", ping_body, headers, {200}
         auth = self.tunnel_config().get("auth", "url-token")
@@ -461,12 +528,8 @@ class AuthGateway:
         return True
 
     def local_bypass_active(self, headers: dict[str, str] | Any, client_ip: str | None) -> bool:
-        """开启 local_bypass_auth 且非外部网关模式时，本机直连免密（公网隧道照常验证）。"""
-        cfg = self.tunnel_config()
-        if not cfg.get("local_bypass_auth"):
-            return False
-        # 外部网关可能是本机反代且不加转发头，无法可靠区分，保守起见不放行
-        if cfg.get("entry", "local") == "external":
+        """满足本机直连条件且未启用强制鉴权/外部反代时，放行本机免密请求（公网隧道照常验证）。"""
+        if not self.is_local_direct_passwordless():
             return False
         return self.is_local_direct_request(headers, client_ip)
 

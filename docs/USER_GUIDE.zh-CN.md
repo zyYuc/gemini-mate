@@ -29,7 +29,7 @@
 
 #### 方式 A：下载免编译安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.3-macOS.zip`。
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.4-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
 4. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
    ```bash
@@ -87,13 +87,13 @@ open ~/Applications/GeminiMate.app
 
 接入前请先完成第 1 步：**打开「工作区（Workspaces）」页，点击「选择文件夹」选好你要让 AI 工作的项目目录**。
 
-### 3.1 场景一：本机桌面或终端 AI 客户端（无需公网隧道）
+### 3.1 场景一：本机桌面或终端 AI 客户端（左卡片「本地服务」始终生效）
 
-在 **MCP 隧道（Tunnel & Access）** 页面将入口模式选为 **「仅本地（Local Only）」**（此时下方的公网鉴权区会自动置灰锁定，无需填任何密码）。
+在 **MCP 隧道（Tunnel & Access）** 页面左侧的 **「本地服务（Local Service）」** 卡片永远保持在线（`local_bypass_auth` 自 `v1.0.4` 起默认开启），即使右侧正在运行临时隧道或固定隧道，本机应用也可同时免密直连 `127.0.0.1:28890/mcp`，无需来回切换模式。
 
 #### 方式 1：通过 Streamable HTTP 地址直连（推荐）
 
-适用客户端：支持 HTTP MCP 的桌面应用与 CLI（如 `Gemini.app`、`Claude Code`、`Cursor` 等）。直接点击界面右侧 **「复制 MCP 地址」** 或 **「复制 JSON 配置」**：
+适用客户端：支持 HTTP MCP 的桌面应用与 CLI（如 `Gemini.app`、`Claude Code`、`Cursor` 等）。直接点击左侧「本地服务」卡片里的 **「复制端点」** 或 **「复制配置」**：
 
 ```json
 {

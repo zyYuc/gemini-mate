@@ -2,7 +2,7 @@
 
 [Architecture & Specs (EN)](./ARCHITECTURE.md) · [中文使用指南](./USER_GUIDE.zh-CN.md) · [中文项目首页](../README.zh-CN.md)
 
-本文档说明 `GeminiMate`（当前版本 `v1.0.3`）的工程架构、双形态窗口机制、Apple HIG 视觉与主题规范、MCP 协议设计、纵深安全护栏、本地数据存储布局与控制台 HTTP/SSE 接口契约。
+本文档说明 `GeminiMate`（当前版本 `v1.0.4`）的工程架构、双形态窗口机制、Apple HIG 视觉与主题规范、MCP 协议设计、纵深安全护栏、本地数据存储布局与控制台 HTTP/SSE 接口契约。
 
 ---
 

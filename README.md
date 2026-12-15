@@ -1,11 +1,15 @@
 # GeminiMate
 
-[![Version](https://img.shields.io/badge/release-v1.0.3-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Version](https://img.shields.io/badge/release-v1.0.4-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#quick-start)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Stdlib%20Zero--Deps-34C759.svg)](#architecture)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
 **English** · [简体中文](./README.zh-CN.md) · [User Guide (EN)](./docs/USER_GUIDE.md) · [中文使用指南](./docs/USER_GUIDE.zh-CN.md) · [Architecture (EN)](./docs/ARCHITECTURE.md) · [架构与规格](./docs/ARCHITECTURE.zh-CN.md) · [Changelog](./CHANGELOG.md)
+
+<p align="center">
+  <img src="./docs/assets/hero-banner.png" alt="GeminiMate — The Local AI Safety Gate & Companion for macOS" width="100%">
+</p>
 
 **GeminiMate** is a standalone, zero-CLI macOS companion app and local MCP safety gate built for **`Gemini.app`** and modern AI coding clients (`Claude Code`, `Claude Desktop`, `Cursor`, `Codex`, and web MCP connectors).
 
@@ -60,7 +64,7 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 
 ### Option 1: Download Prebuilt App (Recommended)
 
-1. Download `GeminiMate-v1.0.3-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.0.4-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` into `~/Applications` or `/Applications`.
 3. Because open-source builds are ad-hoc signed (not notarized with a paid Apple Developer ID), clear the macOS quarantine attribute once before opening:
    ```bash
@@ -82,9 +86,9 @@ open ~/Applications/GeminiMate.app
 ### Connect Your AI Client in 60 Seconds
 
 1. **Select a Project**: Open **Workspaces** in GeminiMate and pick your project folder (optionally add read-only or read-write `@alias` mounts).
-2. **Copy Connection Config**: Open **Tunnel & Access**:
-   - **Local desktop/CLI clients** (`Gemini.app`, `Claude Desktop`, `Cursor`, `Claude Code`): choose **Local Only**, then click **Copy JSON Config** or **Copy MCP URL** (`http://127.0.0.1:28890/mcp`).
-   - **Web AI connectors**: choose **Quick Tunnel** (or **Named Tunnel**) + **OAuth 2.1** / **URL Token** / **Bearer**, start the tunnel, and paste the generated HTTPS URL.
+2. **Copy Connection Config**: Open **Tunnel & Access** (dual-card view):
+   - **Left Card — Local Service (Always On)**: always stays reachable at `http://127.0.0.1:28890/mcp` with zero-auth loopback bypass for local desktop/CLI clients (`Gemini.app`, `Claude Desktop`, `Cursor`, `Claude Code`), even while a public tunnel is running.
+   - **Right Card — Public Access (Pick 1 of 3)**: choose **Quick Tunnel**, **Named Tunnel**, or **External Gateway** with **URL Token** / **Bearer** / **Basic** / **OAuth 2.1**, start independently, and click **Check Public URL** to verify end-to-end reachability.
 3. **Adjust Guardrails**: Pick **Ask**, **Auto** (recommended), or **Bypass** in **Permissions**, and toggle **Halt** or **Steer** live whenever needed.
 
 For step-by-step screenshots-free instructions covering every client and module, see the [Complete English User Guide](./docs/USER_GUIDE.md).
