@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+build/
+dist/
+*.app/
+.venv/
+tasks/
+.gemini-mate/
+.env
+.env.*
+*.pem
+*.key
+*.p12

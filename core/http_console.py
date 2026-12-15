@@ -1,0 +1,617 @@
+"""本地控制台 HTTP + SSE 服务（仅绑定 127.0.0.1）。"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+from contextlib import suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from .application import GeminiMateService
+from .auth_gateway import AuthConfigError
+from .storage import data_root, load_config, update_config
+from .tunnel_manager import TunnelError
+from .workspace import WorkspaceError
+
+
+ALLOWED_CONSOLE_HOSTS = {"127.0.0.1", "localhost", "::1"}
+MAX_CONSOLE_BODY = 1_048_576
+
+
+def _parse_int(query: dict[str, list[str]], key: str, default: int) -> int:
+    raw = (query.get(key) or [""])[0]
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _host_allowed(host_header: str | None) -> bool:
+    raw = (host_header or "").strip().lower()
+    if not raw:
+        return False
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end <= 1:
+            return False
+        host = raw[1:end]
+    else:
+        host, _, _ = raw.partition(":")
+    return host in ALLOWED_CONSOLE_HOSTS
+
+
+def _local_browser_url_allowed(value: str | None, port: int) -> bool:
+    if not value:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        return (
+            parsed.scheme == "http"
+            and parsed.hostname in ALLOWED_CONSOLE_HOSTS
+            and parsed.port == port
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except ValueError:
+        return False
+
+
+def _runtime_status(service: GeminiMateService) -> dict[str, Any]:
+    runtime_dir = data_root() / "runtime"
+    return {
+        "python_path": sys.executable,
+        "python_version": sys.version.split()[0],
+        "venv_exists": (runtime_dir / "venv" / "bin" / "python3").is_file(),
+        "cloudflared_path": service.tunnel.find_cloudflared() or "",
+        "cloudflared_available": service.tunnel.find_cloudflared() is not None,
+        "data_root": str(data_root()),
+        "sandbox_available": shutil.which("sandbox-exec") is not None,
+    }
+
+
+def build_console_state(service: GeminiMateService) -> dict[str, Any]:
+    config = load_config()
+    guard_state = service.guard.state()
+    workspace_state = service.workspace.as_dict()
+    tunnel_state = service.tunnel.status()
+    return {
+        "ok": True,
+        "started_at": service.started_at,
+        "pid": os.getpid(),
+        "mcp_port": service.mcp_port,
+        "console_port": service.console_port,
+        "guard": guard_state,
+        "workspace": workspace_state,
+        "tasks": service.workflow.workspace_task_files(),
+        "agent_rules": service.workflow.read_rules(),
+        "tunnel": tunnel_state,
+        "tools": {
+            "settings": config.get("tool_settings", {}),
+            "workflow_enabled": bool(config.get("workflow_enabled", True)),
+            "catalog_mode": service._catalog_mode(config),
+            "pinned": service.extension_hub.pinned_ids() if service.extension_hub else [],
+            "definitions": service.tool_definitions(),
+        },
+        "preferences": {
+            "language": config.get("language", "zh-CN"),
+            "theme": config.get("theme", "cupertino-light"),
+            **(config.get("preferences") or {}),
+        },
+        "runtime": _runtime_status(service),
+    }
+
+
+def make_console_handler(service: GeminiMateService):
+    class ConsoleHandler(BaseHTTPRequestHandler):
+        server_version = "GeminiMateConsole/0.1"
+
+        def log_message(self, _format, *_args) -> None:
+            return
+
+        def _send(self, code: int, body: Any, content_type: str = "application/json; charset=utf-8") -> None:
+            raw = body.encode("utf-8") if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict[str, Any]:
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError as error:
+                raise ValueError("无效的 Content-Length") from error
+            if size <= 0:
+                return {}
+            if size > MAX_CONSOLE_BODY:
+                raise ValueError("请求体过大")
+            raw = self.rfile.read(size)
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError("请求体必须是 JSON 对象")
+            return parsed
+
+        def _stream_events(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            subscriber = service.events.subscribe()
+            try:
+                hello = json.dumps({"type": "state", "state": build_console_state(service)}, ensure_ascii=False)
+                self.wfile.write(f"event: state\ndata: {hello}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    try:
+                        event = subscriber.get(timeout=15.0)
+                        name = str(event.get("type") or "message")
+                        payload = json.dumps(event, ensure_ascii=False)
+                        self.wfile.write(f"event: {name}\ndata: {payload}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+            except (OSError, BrokenPipeError):
+                pass
+            finally:
+                service.events.unsubscribe(subscriber)
+
+        def do_GET(self) -> None:
+            if not _host_allowed(self.headers.get("Host")):
+                self._send(403, {"error": "Forbidden Host"})
+                return
+            try:
+                self._handle_get()
+            except Exception as error:
+                self._send(500, {"error": str(error)})
+
+        def _handle_get(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            route = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            if route == "/":
+                from ui.dashboard import render_dashboard
+
+                cfg = load_config()
+                html_doc = render_dashboard(language=cfg.get("language", "zh-CN"), theme=cfg.get("theme", "cupertino-light"))
+                self._send(200, html_doc, "text/html; charset=utf-8")
+                return
+            if route == "/api/mcps/oauth/callback":
+                state = (query.get("state") or [""])[0]
+                code = (query.get("code") or [""])[0]
+                err = (query.get("error_description") or query.get("error") or [""])[0]
+                try:
+                    view = service.mcps.complete_oauth_callback(state, code, err)
+                    msg = f"OAuth 登录成功，已启用 {html.escape(view.get('name', 'MCP'))}，可返回 GeminiMate。"
+                    doc = (
+                        "<!doctype html><html><head><meta charset='utf-8'><title>GeminiMate OAuth</title>"
+                        "<style>body{font-family:-apple-system,sans-serif;background:#F7F5F0;color:#1F2328;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}"
+                        ".box{background:#fff;border:1px solid #E5E7EB;border-radius:16px;padding:24px 28px;max-width:440px;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.06)}"
+                        ".ok{color:#16A34A;font-weight:700;font-size:17px;margin-bottom:8px}</style></head>"
+                        f"<body><div class='box'><div class='ok'>● 已登录</div><p>{msg}</p>"
+                        "<script>setTimeout(()=>window.close(),1200)</script></div></body></html>"
+                    )
+                    self._send(200, doc, "text/html; charset=utf-8")
+                except Exception as exc:
+                    err_html = html.escape(str(exc))
+                    doc = (
+                        "<!doctype html><html><head><meta charset='utf-8'><title>GeminiMate OAuth</title>"
+                        "<style>body{font-family:-apple-system,sans-serif;background:#F7F5F0;color:#1F2328;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}"
+                        ".box{background:#fff;border:1px solid #FCA5A5;border-radius:16px;padding:24px 28px;max-width:460px;text-align:center}"
+                        ".bad{color:#DC2626;font-weight:700;font-size:17px;margin-bottom:8px}</style></head>"
+                        f"<body><div class='box'><div class='bad'>OAuth 登录失败</div><p>{err_html}</p></div></body></html>"
+                    )
+                    self._send(400, doc, "text/html; charset=utf-8")
+                return
+            if route == "/api/state":
+                self._send(200, build_console_state(service))
+                return
+            if route == "/api/events":
+                limit = max(1, min(1000, _parse_int(query, "limit", 200)))
+                term = (query.get("q") or [""])[0]
+                category = (query.get("category") or ["all"])[0]
+                self._send(200, {"events": service.ledger.events(limit=limit, query=term, category=category)})
+                return
+            if route == "/api/events/stream":
+                self._stream_events()
+                return
+            if route == "/api/logs":
+                name = (query.get("name") or [""])[0]
+                try:
+                    text = service.tools.read_full_log(name)
+                    self._send(200, text, "text/plain; charset=utf-8")
+                except FileNotFoundError as error:
+                    self._send(404, {"error": str(error)})
+                return
+            if route == "/api/snapshots":
+                limit = max(1, min(500, _parse_int(query, "limit", 200)))
+                workspace = (query.get("workspace") or [""])[0] or None
+                self._send(200, {"snapshots": service.time_machine.list(limit=limit, workspace=workspace)})
+                return
+            if route == "/api/snapshots/diff":
+                snap_id = (query.get("id") or [""])[0]
+                try:
+                    self._send(200, service.time_machine.diff(snap_id))
+                except (ValueError, WorkspaceError) as error:
+                    self._send(404, {"error": str(error)})
+                return
+            if route == "/api/ledger":
+                period = (query.get("period") or ["7d"])[0]
+                if period not in {"7d", "30d", "all"}:
+                    period = "7d"
+                self._send(200, service.ledger.aggregate(period))
+                return
+            if route == "/api/report":
+                self._send(200, {"markdown": service.ledger.export_markdown()})
+                return
+            if route == "/api/workspaces":
+                self._send(200, {**service.workspace.as_dict(), "tasks": service.workflow.workspace_task_files()})
+                return
+            if route == "/api/agent-rules":
+                self._send(200, service.workflow.read_rules())
+                return
+            if route == "/api/tunnel":
+                self._send(200, service.tunnel.status())
+                return
+            if route == "/api/tools":
+                cfg = load_config()
+                self._send(200, {
+                    "settings": cfg.get("tool_settings", {}),
+                    "workflow_enabled": bool(cfg.get("workflow_enabled", True)),
+                    "catalog_mode": service._catalog_mode(cfg),
+                    "pinned": service.extension_hub.pinned_ids() if service.extension_hub else [],
+                    "definitions": service.tool_definitions(),
+                })
+                return
+            if route == "/api/extensions":
+                service.mcps.sync_discovered(service.workspace.root)
+                hub_items = service.extension_hub.list_items() if service.extension_hub else []
+                pinned = set(service.extension_hub.pinned_ids()) if service.extension_hub else set()
+                builtins = [{**item, "pinned": item["id"] in pinned} for item in service.builtins.all_specs()]
+                self._send(200, {
+                    "hub": [{**item, "pinned": item["id"] in pinned} for item in hub_items],
+                    "builtins": builtins,
+                    "skills": service.skills.list_skills(service.workspace.root),
+                    "mcps": service.mcps.list_servers(),
+                    "remote_hosts": service.remote.list_hosts(),
+                })
+                return
+            if route == "/api/diagnostics":
+                state = build_console_state(service)
+                state["tunnel"].pop("secrets_masked", None)
+                self._send(200, {
+                    "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "state": state,
+                    "ledger_7d": service.ledger.aggregate("7d"),
+                    "recent_events": service.ledger.events(limit=50),
+                })
+                return
+            self._send(404, {"error": "Not Found"})
+
+        def do_POST(self) -> None:
+            if not _host_allowed(self.headers.get("Host")):
+                self._send(403, {"error": "Forbidden Host"})
+                return
+            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if fetch_site and fetch_site not in {"same-origin", "same-site", "none"}:
+                self._send(403, {"error": "Forbidden Cross-Site Request"})
+                return
+            origin = self.headers.get("Origin")
+            referer = self.headers.get("Referer")
+            if origin and not _local_browser_url_allowed(origin, self.server.server_port):
+                self._send(403, {"error": "Forbidden Origin"})
+                return
+            if not origin and referer and not _local_browser_url_allowed(referer, self.server.server_port):
+                self._send(403, {"error": "Forbidden Referer"})
+                return
+            content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._send(415, {"error": "Content-Type 必须是 application/json"})
+                return
+            parsed = urllib.parse.urlsplit(self.path)
+            route = parsed.path
+            try:
+                body = self._read_json()
+            except (ValueError, json.JSONDecodeError) as error:
+                self._send(400, {"error": str(error)})
+                return
+
+            try:
+                if route.startswith("/api/approvals/"):
+                    approval_id = route[len("/api/approvals/") :]
+                    ok = service.guard.resolve_approval(
+                        approval_id,
+                        str(body.get("decision") or ""),
+                        str(body.get("reason") or ""),
+                    )
+                    self._send(200 if ok else 404, {"ok": ok})
+                    return
+
+                if route == "/api/control/mode":
+                    state = service.guard.set_control(
+                        mode=body.get("mode"),
+                        read_only=body.get("read_only"),
+                        halt=body.get("halt"),
+                        restrict_workspace=body.get("restrict_workspace"),
+                        hide_secrets=body.get("hide_secrets"),
+                    )
+                    self._send(200, {"ok": True, "guard": state})
+                    return
+
+                if route == "/api/control/steer":
+                    state = service.guard.push_steer(str(body.get("message") or ""), halt=bool(body.get("halt")))
+                    self._send(200, {"ok": True, "guard": state})
+                    return
+
+                if route == "/api/snapshots":
+                    entry = service.time_machine.create_checkpoint(
+                        label=str(body.get("label") or ""),
+                        path=body.get("path"),
+                    )
+                    self._send(200, {"ok": True, "snapshot": entry})
+                    return
+
+                if route == "/api/snapshots/restore":
+                    result = service.time_machine.restore(str(body.get("id") or ""), fork=bool(body.get("fork")))
+                    service.ledger.record({
+                        "tool": "restore",
+                        "target": str(result.get("restored")),
+                        "workspace": str(service.workspace.root) if service.workspace.root else None,
+                        "rolled_back": True,
+                    })
+                    self._send(200, {"ok": True, **result})
+                    return
+
+                if route == "/api/workspaces":
+                    action = str(body.get("action") or "set_main")
+                    if action == "set_main":
+                        service.workspace.set_main(str(body.get("path") or ""))
+                    elif action == "add_mount":
+                        service.workspace.add_mount(
+                            str(body.get("alias") or ""),
+                            str(body.get("path") or ""),
+                            read_only=bool(body.get("read_only", True)),
+                        )
+                    elif action == "update_mount":
+                        service.workspace.update_mount(str(body.get("alias") or ""), bool(body.get("read_only", True)))
+                    elif action == "remove_mount":
+                        service.workspace.remove_mount(str(body.get("alias") or ""))
+                    else:
+                        raise ValueError("不支持的工作区操作")
+                    self._send(200, {"ok": True, "workspace": service.workspace.as_dict(), "tasks": service.workflow.workspace_task_files()})
+                    return
+
+                if route == "/api/agent-rules":
+                    if "auto_inject_rules" in body and "content" not in body:
+                        update_config(lambda cfg: cfg.update(auto_inject_rules=bool(body["auto_inject_rules"])))
+                        self._send(200, {"ok": True, **service.workflow.read_rules()})
+                        return
+                    rules = service.workflow.save_rules(
+                        str(body.get("filename") or "AGENTS.md"),
+                        str(body.get("content") or ""),
+                        auto_inject_rules=body.get("auto_inject_rules"),
+                    )
+                    self._send(200, {"ok": True, **rules})
+                    return
+
+                if route == "/api/tunnel":
+                    action = str(body.get("action") or "update")
+                    prev_entry = service.auth.tunnel_config().get("entry", "local")
+                    if action in {"update", "start"}:
+                        service.auth.update_config(body)
+                    new_entry = service.auth.tunnel_config().get("entry", "local")
+                    if action == "update" and ("entry" in body and new_entry != prev_entry):
+                        service.auth.update_config({"enabled": False})
+                        status = service.tunnel.stop()
+                    elif action == "start":
+                        status = service.tunnel.start()
+                    elif action == "stop":
+                        service.auth.update_config({"enabled": False})
+                        status = service.tunnel.stop()
+                    elif action == "ping":
+                        service.tunnel.probe_latency()
+                        status = service.tunnel.status()
+                    else:
+                        status = service.tunnel.status()
+                    self._send(200, {"ok": True, "tunnel": status})
+                    return
+
+                if route == "/api/tunnel/snippet":
+                    status = service.tunnel.status()
+                    base_url = status.get("public_url") or f"http://127.0.0.1:{service.mcp_port}"
+                    self._send(200, {"ok": True, **service.auth.connection_snippet(base_url)})
+                    return
+
+                if route == "/api/tools":
+                    def update_tools(cfg: dict[str, Any]) -> dict[str, Any]:
+                        settings = dict(cfg.get("tool_settings", {}))
+                        enabled = dict(settings.get("enabled", {}))
+                        if isinstance(body.get("enabled"), dict):
+                            for key in ("write", "edit", "bash"):
+                                if key in body["enabled"]:
+                                    enabled[key] = bool(body["enabled"][key])
+                        enabled["read"] = True
+                        settings["enabled"] = enabled
+                        if "log_fold_lines" in body:
+                            settings["log_fold_lines"] = max(20, min(2000, int(body["log_fold_lines"])))
+                        if "command_timeout" in body:
+                            settings["command_timeout"] = max(5, min(600, int(body["command_timeout"])))
+                        cfg["tool_settings"] = settings
+                        if "workflow_enabled" in body:
+                            cfg["workflow_enabled"] = bool(body["workflow_enabled"])
+                        if "catalog_mode" in body:
+                            mode_val = str(body["catalog_mode"] or "").strip().lower()
+                            if mode_val not in {"compact", "on_demand"}:
+                                raise ValueError("catalog_mode 仅支持 compact 或 on_demand")
+                            ext_cfg = dict(cfg.get("extensions") or {})
+                            ext_cfg["catalog_mode"] = mode_val
+                            cfg["extensions"] = ext_cfg
+                        return cfg
+
+                    cfg = update_config(update_tools)
+                    settings = cfg.get("tool_settings", {})
+                    if "pin" in body and service.extension_hub is not None:
+                        service.extension_hub.set_pinned(str(body["pin"]), bool(body.get("pinned", True)))
+                    disabled_builtins = service.builtins.disabled_ids()
+                    if "builtin_id" in body:
+                        disabled_builtins = set(
+                            service.builtins.set_enabled(str(body["builtin_id"]), bool(body.get("enabled", True)))
+                        )
+                    self._send(200, {
+                        "ok": True,
+                        "settings": settings,
+                        "workflow_enabled": cfg["workflow_enabled"],
+                        "catalog_mode": service._catalog_mode(cfg),
+                        "pinned": service.extension_hub.pinned_ids() if service.extension_hub else [],
+                        "disabled_builtins": sorted(disabled_builtins),
+                    })
+                    return
+
+                if route == "/api/skills":
+                    action = str(body.get("action") or "list")
+                    if action == "toggle":
+                        result = service.skills.set_enabled(str(body.get("name") or ""), bool(body.get("enabled", True)))
+                    elif action == "batch_toggle":
+                        names = body.get("names") if isinstance(body.get("names"), list) else []
+                        result = service.skills.batch_set_enabled([str(n) for n in names], bool(body.get("enabled", True)))
+                    elif action == "read":
+                        result = service.skills.read_skill(service.workspace.root, str(body.get("name") or ""), include_disabled=True)
+                    elif action == "save":
+                        result = service.skills.save_skill(
+                            str(body.get("name") or ""),
+                            str(body.get("description") or ""),
+                            str(body.get("content") or ""),
+                            title=body.get("title"),
+                        )
+                    elif action == "import_folder":
+                        result = {"imported": service.skills.import_from_folder(str(body.get("path") or ""))}
+                    elif action == "import_github":
+                        result = {"imported": service.skills.import_from_github(str(body.get("url") or ""), str(body.get("subpath") or ""))}
+                    elif action == "delete":
+                        result = {"deleted": service.skills.delete_skill(str(body.get("name") or ""))}
+                    else:
+                        raise ValueError("不支持的 Skill 操作")
+                    self._send(200, {"ok": True, "result": result, "skills": service.skills.list_skills(service.workspace.root)})
+                    return
+
+                if route == "/api/mcps":
+                    action = str(body.get("action") or "upsert")
+                    if action == "upsert":
+                        item = service.mcps.upsert_server(body.get("server") or body, auto_refresh=bool(body.get("auto_refresh", False)))
+                    elif action == "import_json":
+                        item = service.mcps.import_json(str(body.get("json_text") or ""), auto_refresh=bool(body.get("auto_refresh", False)))
+                    elif action == "rescan":
+                        item = {"added": service.mcps.sync_discovered(service.workspace.root)}
+                    elif action == "get_edit":
+                        item = service.mcps.get_editable(str(body.get("name") or ""))
+                    elif action == "oauth_start":
+                        port = self.server.server_address[1]
+                        callback_url = f"http://127.0.0.1:{port}/api/mcps/oauth/callback"
+                        item = service.mcps.start_oauth_login(
+                            str(body.get("name") or ""),
+                            callback_url,
+                            server_draft=body.get("server") if isinstance(body.get("server"), dict) else None,
+                        )
+                    elif action == "oauth_logout":
+                        item = service.mcps.logout_oauth(str(body.get("name") or ""))
+                    elif action == "toggle":
+                        item = service.mcps.toggle_server(str(body.get("name") or ""), bool(body.get("enabled", True)), auto_refresh=bool(body.get("auto_refresh", True)))
+                    elif action == "refresh":
+                        item = service.mcps.refresh_server(str(body.get("name") or ""))
+                    elif action == "delete":
+                        item = {"deleted": service.mcps.delete_server(str(body.get("name") or ""))}
+                    else:
+                        raise ValueError("不支持的 MCP 操作")
+                    self._send(200, {"ok": True, "item": item, "mcps": service.mcps.list_servers()})
+                    return
+
+                if route == "/api/remote":
+                    action = str(body.get("action") or "upsert")
+                    if action == "upsert":
+                        item = service.remote.upsert_host(body.get("host") or body)
+                        if body.get("connect_now") and item.get("enabled", True):
+                            probe = service.remote.test_host(item["alias"])
+                            item = {**(service.remote.get_host(item["alias"]) or item), "probe": probe}
+                    elif action == "get_edit":
+                        item = service.remote.get_editable(str(body.get("alias") or ""))
+                    elif action == "ssh_config_list":
+                        item = {"candidates": service.remote.list_ssh_config_hosts()}
+                    elif action == "toggle":
+                        item = service.remote.toggle_host(str(body.get("alias") or ""), bool(body.get("enabled", True)))
+                    elif action == "test":
+                        item = service.remote.test_host(str(body.get("alias") or ""))
+                    elif action == "test_all":
+                        item = {"hosts": service.remote.test_all_hosts()}
+                    elif action == "delete":
+                        item = {"deleted": service.remote.delete_host(str(body.get("alias") or ""))}
+                    else:
+                        raise ValueError("不支持的 Remote 操作")
+                    self._send(200, {"ok": True, "item": item, "remote_hosts": service.remote.list_hosts()})
+                    return
+
+                if route == "/api/preferences":
+                    def update_preferences(cfg: dict[str, Any]) -> dict[str, Any]:
+                        if body.get("language") in {"zh-CN", "en-US"}:
+                            cfg["language"] = body["language"]
+                        if body.get("theme") in {"cupertino-light", "warm-paper", "nordic-mist", "native-dark"}:
+                            cfg["theme"] = body["theme"]
+                        prefs = dict(cfg.get("preferences") or {})
+                        for key in ("auto_start_core", "close_to_tray", "magnetic_dock"):
+                            if key in body:
+                                prefs[key] = bool(body[key])
+                        cfg["preferences"] = prefs
+                        return cfg
+
+                    cfg = update_config(update_preferences)
+                    prefs = cfg["preferences"]
+                    self._send(200, {"ok": True, "preferences": {"language": cfg["language"], "theme": cfg["theme"], **prefs}, "runtime": _runtime_status(service)})
+                    return
+
+                if route == "/api/pick-folder":
+                    if shutil.which("osascript") is None:
+                        self._send(200, {"cancelled": True, "path": ""})
+                        return
+                    mode = str(body.get("mode") or "folder")
+                    if mode == "file":
+                        script = 'POSIX path of (choose file with prompt "Select File")'
+                    else:
+                        script = 'POSIX path of (choose folder with prompt "Select Project Folder")'
+                    completed = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=60, check=False)
+                    if completed.returncode != 0:
+                        self._send(200, {"cancelled": True, "path": ""})
+                        return
+                    self._send(200, {"cancelled": False, "path": completed.stdout.strip().rstrip("/") or "/"})
+                    return
+
+                self._send(404, {"error": "Not Found"})
+            except (AuthConfigError, TunnelError, WorkspaceError, PermissionError, ValueError) as error:
+                self._send(400, {"error": str(error)})
+            except Exception as error:
+                self._send(500, {"error": str(error)})
+
+    return ConsoleHandler
+
+
+def create_console_server(service: GeminiMateService, host: str = "127.0.0.1", port: int = 8890, mcp_port: int | None = None) -> ThreadingHTTPServer:
+    if mcp_port is not None:
+        service.mcp_port = mcp_port
+        service.tunnel.set_mcp_port(mcp_port)
+    server = ThreadingHTTPServer((host, port), make_console_handler(service))
+    server.daemon_threads = True
+    service.console_port = server.server_address[1]
+    service.mcps.set_reserved_ports({8890, 28890, service.mcp_port, service.console_port})
+    return server

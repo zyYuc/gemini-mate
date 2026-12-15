@@ -1,0 +1,2461 @@
+"""苹果极简透明磨砂玻璃（macOS Vibrancy）零外链双模式前端。"""
+
+from __future__ import annotations
+
+import html
+import json
+
+from .i18n import TRANSLATIONS
+from .themes import THEMES, render_theme_css
+
+
+HTML_TEMPLATE = r"""<!doctype html>
+<html lang="__HTML_LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GeminiMate</title>
+<style>
+__THEME_CSS__
+:root{
+  --font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Hiragino Sans GB",sans-serif;
+  --font-mono:"SF Mono",ui-monospace,Menlo,monospace;
+  --radius-card:14px;
+  --radius-ctrl:9px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg-ambient);color:var(--ink-primary);font:13.5px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+html.native-mac,html.native-mac body{background:transparent !important}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--font-mono);font-size:12px}
+
+/* 自定义细腻滚动条 */
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border-glass);border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:var(--ink-muted)}
+
+.shell{display:flex;flex-direction:column;height:100vh;width:100%;overflow:hidden;position:relative}
+html.native-mac .shell{background:var(--tint-overlay)}
+
+.topbar{
+  height:52px;padding:0 16px;border-bottom:1px solid var(--divider);
+  background:var(--glass-topbar);
+  -webkit-backdrop-filter:blur(28px) saturate(190%);backdrop-filter:blur(28px) saturate(190%);
+  box-shadow:var(--highlight-inset);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;
+}
+body.native-mac .topbar{padding-left:82px;-webkit-app-region:drag}
+body.native-mac .topbar button,body.native-mac .topbar select{-webkit-app-region:no-drag}
+.top-left{display:flex;align-items:center;gap:10px;min-width:0}
+.brand{display:flex;align-items:center;gap:8px;font-weight:750;font-size:14.5px;letter-spacing:-0.02em;white-space:nowrap}
+.brand-badge{
+  width:26px;height:26px;border-radius:8px;background:var(--accent-soft);color:var(--accent);
+  border:1px solid var(--border-glass);box-shadow:var(--highlight-inset);
+  display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.top-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
+
+.pill{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
+  background:var(--glass-pill);border:1px solid var(--border-glass);
+  font-size:12px;font-weight:600;color:var(--ink-muted);white-space:nowrap;
+}
+.dot{width:8px;height:8px;border-radius:99px;background:var(--ok);flex-shrink:0;box-shadow:0 0 0 2px var(--ok-soft)}
+.dot.running{background:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.dot.pending,.dot.readonly{background:var(--warn);box-shadow:0 0 0 2px var(--warn-soft)}
+.dot.halted{background:var(--bad);box-shadow:0 0 0 2px var(--bad-soft)}
+
+.btn{
+  border:1px solid var(--border-glass);background:var(--glass-elevated);color:var(--ink-primary);
+  border-radius:var(--radius-ctrl);padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;
+  box-shadow:var(--highlight-inset),0 1px 2px rgba(0,0,0,.04);
+  transition:background .15s ease,border-color .15s ease,transform .1s ease,opacity .15s ease;
+}
+.btn svg{width:14px;height:14px;flex-shrink:0}
+.btn:hover{background:var(--bg-hover)}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:wait}
+.btn.primary{background:var(--accent);border-color:transparent;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 8px var(--accent-soft)}
+.btn.primary:hover{background:var(--accent-hover)}
+.btn.danger{background:var(--bad-soft);border-color:transparent;color:var(--bad);box-shadow:none}
+.btn.warn{background:var(--warn-soft);border-color:transparent;color:var(--warn);box-shadow:none}
+.btn.sm{padding:4px 10px;font-size:12px;border-radius:8px}
+
+.workspace-body{flex:1;min-height:0;display:flex;overflow:hidden}
+.sidebar{
+  width:222px;flex-shrink:0;border-right:1px solid var(--divider);
+  background:var(--glass-sidebar);
+  -webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
+  padding:14px 10px;overflow-y:auto;
+}
+.nav-group{margin-bottom:16px}
+.nav-group-title{font-size:11px;font-weight:700;color:var(--ink-muted);padding:0 10px 5px;letter-spacing:.03em;opacity:.85}
+.nav-btn{
+  width:100%;border:1px solid transparent;background:transparent;border-radius:9px;
+  padding:7px 10px;text-align:left;display:flex;align-items:center;gap:9px;
+  font-size:13px;font-weight:500;color:var(--ink-primary);cursor:pointer;
+  transition:background .14s ease,color .14s ease,border-color .14s ease;
+}
+.nav-btn:hover{background:var(--bg-hover)}
+.nav-btn.on{
+  background:var(--glass-elevated);border-color:var(--border-glass);color:var(--accent);
+  font-weight:650;box-shadow:var(--highlight-inset),0 2px 8px rgba(0,0,0,.04);
+}
+.nav-btn svg{width:15px;height:15px;flex-shrink:0;opacity:.82}
+.nav-btn.on svg{opacity:1;color:var(--accent)}
+
+.magnetic-tabs{
+  display:none;gap:6px;padding:8px 12px;border-bottom:1px solid var(--divider);
+  background:var(--glass-topbar);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  overflow-x:auto;flex-shrink:0;
+}
+.mag-tab{
+  border:1px solid transparent;background:var(--glass-pill);color:var(--ink-muted);
+  padding:5px 11px;border-radius:99px;font-size:12px;font-weight:600;cursor:pointer;
+  white-space:nowrap;display:inline-flex;align-items:center;gap:5px;
+  transition:background .15s ease,color .15s ease;
+}
+.mag-tab svg{width:13px;height:13px}
+.mag-tab.on{background:var(--accent);color:#fff;box-shadow:0 2px 8px var(--accent-soft)}
+
+.content-wrap{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.pending-bar{
+  display:none;margin:12px 18px 0;padding:11px 15px;border-radius:var(--radius-card);
+  background:var(--warn-soft);border:1px solid var(--border-glass);
+  -webkit-backdrop-filter:blur(20px) saturate(170%);backdrop-filter:blur(20px) saturate(170%);
+  box-shadow:var(--highlight-inset),var(--shadow-card);
+  gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;flex-shrink:0;
+}
+.pending-bar.open{display:flex}
+.main-scroll{flex:1;min-height:0;overflow-y:auto;padding:20px 24px}
+.main-inner{max-width:920px;margin:0 auto}
+
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.sec-title{font-size:20px;font-weight:750;letter-spacing:-.025em;margin:0;display:flex;align-items:center;gap:8px}
+.help-dot{
+  width:19px;height:19px;border-radius:99px;border:1px solid var(--border-glass);
+  background:var(--glass-elevated);color:var(--ink-muted);font-size:11px;font-weight:700;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+
+.card{
+  background:var(--glass-card);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  border:1px solid var(--border-glass);border-radius:var(--radius-card);
+  box-shadow:var(--highlight-inset),var(--shadow-card);
+  margin-bottom:14px;overflow:hidden;
+}
+.card-pad{padding:14px 16px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--divider);flex-wrap:wrap}
+.row:last-child{border-bottom:0}
+.row-title{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.row-sub{font-size:12px;color:var(--ink-muted);margin-top:2px;word-break:break-all}
+
+.seg{
+  display:inline-flex;background:var(--glass-input);padding:3px;border-radius:10px;
+  border:1px solid var(--divider);gap:2px;flex-wrap:wrap;
+}
+.seg button{
+  border:0;background:transparent;padding:4px 11px;border-radius:7px;font-size:12px;
+  font-weight:600;color:var(--ink-muted);cursor:pointer;white-space:nowrap;
+  transition:background .15s ease,color .15s ease,box-shadow .15s ease;
+}
+.seg button.on{background:var(--glass-elevated);color:var(--ink-primary);box-shadow:var(--highlight-inset),0 1px 4px rgba(0,0,0,.09)}
+
+/* 原生 macOS 胶囊拨动开关 */
+.gm-switch-row{display:inline-flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;font-weight:500;user-select:none}
+.gm-switch{position:relative;display:inline-block;width:36px;height:21px;flex-shrink:0;cursor:pointer}
+.gm-switch input{opacity:0;width:0;height:0;position:absolute}
+.gm-track{
+  position:absolute;inset:0;border-radius:99px;background:var(--switch-off);
+  transition:background .18s ease;box-shadow:inset 0 1px 2px rgba(0,0,0,.12);
+}
+.gm-track::after{
+  content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:99px;
+  background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.22);
+  transition:transform .18s cubic-bezier(.22,1,.36,1);
+}
+.gm-switch input:checked + .gm-track{background:var(--accent)}
+.gm-switch input:checked + .gm-track::after{transform:translateX(15px)}
+.gm-switch input:focus-visible + .gm-track{outline:2px solid var(--accent);outline-offset:2px}
+.gm-switch input:disabled + .gm-track{opacity:.5;cursor:not-allowed}
+
+.input,textarea,select{
+  border:1px solid var(--border-glass);background:var(--glass-input);
+  border-radius:var(--radius-ctrl);padding:7px 11px;font-size:13px;width:100%;
+  transition:background .15s ease,border-color .15s ease,box-shadow .15s ease;
+}
+.input:focus,textarea:focus,select:focus{
+  background:var(--glass-elevated);border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--accent-soft);outline:none;
+}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.kpi{
+  background:var(--glass-card);
+  -webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);
+  border:1px solid var(--border-glass);border-radius:var(--radius-card);
+  box-shadow:var(--highlight-inset),var(--shadow-card);padding:13px 15px;
+}
+.kpi-label{font-size:11.5px;color:var(--ink-muted);font-weight:600}
+.kpi-val{font-size:22px;font-weight:800;letter-spacing:-.03em;margin-top:4px}
+
+.bars{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:14px}
+.bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.bar-fill{width:100%;max-width:26px;background:var(--accent);border-radius:5px 5px 2px 2px;min-height:2px;opacity:.9}
+.bar-lbl{font-size:10px;color:var(--ink-muted)}
+
+.diff-box{
+  background:var(--glass-input);border:1px solid var(--divider);border-radius:10px;
+  padding:10px 12px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;
+  line-height:1.5;white-space:pre-wrap;word-break:break-word;margin-top:8px;max-height:260px;overflow-y:auto;
+}
+.diff-add{background:var(--ok-soft);color:var(--ok);display:block}
+.diff-del{background:var(--bad-soft);color:var(--bad);display:block}
+.badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:650;background:var(--glass-pill);color:var(--ink-muted)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.bad{background:var(--bad-soft);color:var(--bad)}
+
+.chip-row{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 12px}
+.chip{
+  border:1px solid var(--border-glass);background:var(--glass-input);color:var(--ink-muted);
+  border-radius:99px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer;
+  transition:background .14s ease,color .14s ease;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.chip:hover{background:var(--accent-soft);color:var(--accent)}
+
+.composer{
+  border-top:1px solid var(--divider);background:var(--glass-topbar);
+  -webkit-backdrop-filter:blur(26px) saturate(185%);backdrop-filter:blur(26px) saturate(185%);
+  padding:10px 16px;display:flex;flex-direction:column;gap:8px;flex-shrink:0;
+}
+.composer-row{display:flex;gap:8px;align-items:center}
+.tpl-row{display:flex;gap:6px;flex-wrap:wrap}
+.swatch-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.swatch{
+  border:1px solid var(--border-glass);border-radius:12px;padding:10px;cursor:pointer;
+  text-align:left;background:var(--glass-elevated);box-shadow:var(--highlight-inset);
+  transition:border-color .15s ease,transform .1s ease;
+}
+.swatch:hover{transform:translateY(-1px)}
+.swatch.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.swatch-bar{height:20px;border-radius:6px;margin-bottom:7px;border:1px solid var(--border-glass)}
+
+.modal-mask{
+  position:fixed;inset:0;background:rgba(15,23,42,.28);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  display:none;align-items:center;justify-content:center;padding:16px;z-index:40;
+}
+.modal-mask.open{display:flex}
+.modal-card{
+  background:var(--glass-elevated);
+  -webkit-backdrop-filter:blur(34px) saturate(200%);backdrop-filter:blur(34px) saturate(200%);
+  border:1px solid var(--border-glass);border-radius:16px;
+  box-shadow:var(--highlight-inset),var(--shadow-modal);
+  width:min(560px,100%);max-height:85vh;display:flex;flex-direction:column;overflow:hidden;
+}
+.modal-head{padding:14px 16px;border-bottom:1px solid var(--divider);display:flex;justify-content:space-between;align-items:center;font-weight:700}
+.modal-body{padding:14px 16px;overflow-y:auto}
+.modal-foot{padding:12px 16px;border-top:1px solid var(--divider);display:flex;justify-content:flex-end;gap:8px}
+.toast{
+  position:fixed;top:16px;left:50%;transform:translateX(-50%);
+  background:var(--glass-elevated);color:var(--ink-primary);
+  -webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);
+  border:1px solid var(--border-glass);box-shadow:var(--highlight-inset),var(--shadow-modal);
+  padding:9px 16px;border-radius:14px;font-size:12.5px;font-weight:650;line-height:1.45;
+  display:none;z-index:60;max-width:min(440px,88vw);text-align:center;word-break:break-word;
+}
+.toast.open{display:block}
+.toast.err{color:var(--bad);border-color:var(--bad-soft)}
+
+.toolbar-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-bottom:12px;
+}
+.toolbar-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:220px}
+.search-input{max-width:260px}
+.select-compact{width:auto;min-width:128px;max-width:180px}
+.icon-box{
+  width:34px;height:34px;border-radius:9px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--glass-input);border:1px solid var(--border-glass);color:var(--ink-secondary);
+}
+.icon-box svg{width:17px;height:17px;flex-shrink:0}
+.form-2col{
+  display:grid;grid-template-columns:86px minmax(0,1fr);gap:11px 14px;align-items:start;
+}
+.form-2col-lbl{
+  font-size:12.5px;font-weight:700;color:var(--ink-secondary);text-align:right;padding-top:7px;line-height:1.3;
+}
+.form-2col-ctrl{min-width:0}
+@media (max-width:540px){
+  .form-2col{grid-template-columns:1fr;gap:6px}
+  .form-2col-lbl{text-align:left;padding-top:2px}
+}
+.modal-help-box{
+  padding:12px 16px;background:var(--glass-input);border-bottom:1px solid var(--divider);
+  font-size:12px;color:var(--ink-secondary);line-height:1.55;
+}
+.help-guide-list{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.help-guide-item{
+  padding:9px 11px;border-radius:10px;background:var(--glass-card);
+  border:1px solid var(--border-glass);font-size:12px;line-height:1.5;
+}
+.help-guide-item strong{display:block;color:var(--ink-primary);margin-bottom:2px;font-size:12.5px}
+.host-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:620px){ .host-grid{grid-template-columns:1fr} }
+.host-card{
+  background:var(--glass-card);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  border:1px solid var(--border-glass);border-radius:var(--radius-card);
+  box-shadow:var(--highlight-inset),var(--shadow-card);
+  padding:14px 16px;display:flex;flex-direction:column;gap:10px;
+}
+.host-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.host-card-title{display:flex;align-items:center;gap:8px;min-width:0;font-weight:700;font-size:14px}
+.host-card-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-top:8px;border-top:1px solid var(--divider);
+}
+.lamp-dot{width:9px;height:9px;border-radius:99px;flex-shrink:0;display:inline-block;background:var(--ink-muted)}
+.lamp-dot.online{background:#16A34A;box-shadow:0 0 0 4px rgba(22,163,74,.18)}
+.lamp-dot.offline{background:#DC2626;box-shadow:0 0 0 4px rgba(220,38,38,.18)}
+.lamp-dot.checking{background:#D97706;box-shadow:0 0 0 4px rgba(217,119,6,.18);animation:gmPulse 1.1s infinite ease-in-out}
+.lamp-dot.disabled{background:#94A3B8;opacity:.65}
+@keyframes gmPulse{ 0%,100%{opacity:1} 50%{opacity:.45} }
+.input-icon-wrap{position:relative;display:flex;align-items:center}
+.input-icon-wrap .input{padding-right:34px}
+.input-icon-btn{
+  position:absolute;right:6px;border:0;background:transparent;color:var(--ink-muted);
+  width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.input-icon-btn:hover{background:var(--glass-pill);color:var(--ink-primary)}
+.input-icon-btn svg{width:15px;height:15px}
+.ssh-cfg-box{position:relative}
+.dropdown-menu{
+  position:absolute;right:0;top:calc(100% + 6px);min-width:250px;max-height:220px;overflow-y:auto;
+  background:var(--glass-elevated);border:1px solid var(--border-glass);border-radius:12px;
+  box-shadow:var(--highlight-inset),var(--shadow-modal);padding:5px;z-index:50;
+  -webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);
+}
+.dropdown-item{
+  width:100%;border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:8px;
+  cursor:pointer;display:flex;flex-direction:column;gap:2px;color:var(--ink-primary);
+}
+.dropdown-item:hover{background:var(--accent-soft)}
+.proto-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:10px;
+  background:var(--accent-soft);border:1px solid var(--accent);color:var(--accent);font-size:12.5px;font-weight:700;
+}
+.proto-pill svg{width:15px;height:15px}
+.tag-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid var(--divider)}
+.tag-bar:last-child{border-bottom:0}
+.tag-bar-main{display:flex;align-items:flex-start;gap:11px;min-width:0;flex:1}
+.tag-bar-body{min-width:0;flex:1}
+.tag-bar-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tag-bar-name{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
+.tag-bar-desc{font-size:12px;color:var(--ink-secondary);margin-top:2px;line-height:1.45;word-break:break-word}
+.tag-bar-meta{font-size:11px;color:var(--ink-muted);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tag-bar-actions{display:flex;align-items:center;gap:7px;flex-shrink:0;padding-top:2px}
+.pill-mini{
+  display:inline-flex;align-items:center;padding:1px 7px;border-radius:99px;font-size:10.5px;font-weight:600;
+  background:var(--glass-pill);color:var(--ink-secondary);border:1px solid var(--border-glass);
+}
+.status-dot{width:7px;height:7px;border-radius:99px;display:inline-block;background:var(--ink-muted)}
+.status-dot.ok{background:var(--ok)}
+.status-dot.bad{background:var(--bad)}
+.status-dot.warn{background:var(--warn)}
+.tool-btn-link{
+  border:0;background:transparent;padding:2px 6px;border-radius:7px;font-size:11.5px;font-weight:600;
+  color:var(--ink-secondary);display:inline-flex;align-items:center;gap:5px;cursor:pointer;
+}
+.tool-btn-link:hover{background:var(--glass-pill);color:var(--ink-primary)}
+.tool-drawer{
+  margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--glass-input);
+  border:1px solid var(--divider);display:flex;flex-direction:column;gap:6px;
+}
+.tool-drawer-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.fold-bar-head{
+  width:100%;border:0;background:var(--glass-input);padding:9px 16px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  cursor:pointer;text-align:left;border-bottom:1px solid var(--divider);
+}
+.fold-bar-head:hover{background:var(--bg-hover)}
+.kv-row{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:center}
+.form-stack{display:flex;flex-direction:column;gap:12px}
+.field-lbl{font-size:12.5px;font-weight:700;margin-bottom:4px;display:block}
+.field-hint{font-size:11px;color:var(--ink-muted);margin-top:4px;line-height:1.4}
+.seg.is-disabled{opacity:.42;pointer-events:none;filter:grayscale(.45)}
+.hero-connect-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;
+  background:var(--glass-elevated);border-top:1px solid var(--divider);flex-wrap:wrap;
+}
+.hero-left{min-width:0;flex:1;display:flex;flex-direction:column;gap:7px}
+.hero-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
+.btn-hero{
+  padding:11px 22px;font-size:14px;font-weight:700;border-radius:12px;min-height:44px;
+  box-shadow:0 4px 14px var(--accent-soft);display:inline-flex;align-items:center;gap:7px;
+}
+.latency-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.latency-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:11.5px;
+  font-weight:650;background:var(--glass-input);border:1px solid var(--border-glass);color:var(--ink-secondary);
+}
+.latency-pill.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.latency-pill.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+.tut-step-list{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.tut-step{padding:12px 14px;border-radius:12px;background:var(--glass-input);border:1px solid var(--border-glass)}
+.tut-step-title{font-size:13px;font-weight:700;color:var(--ink-primary);margin-bottom:4px}
+.tut-step-desc{font-size:12px;color:var(--ink-secondary);line-height:1.55}
+.cmd-bar{
+  margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 11px;border-radius:9px;background:var(--glass-elevated);border:1px solid var(--divider);
+  font-family:var(--font-mono);font-size:11.5px;white-space:pre-wrap;word-break:break-word;
+}
+
+.fold-head{
+  width:100%;border:0;background:transparent;padding:12px 16px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  cursor:pointer;text-align:left;transition:background .14s ease;
+}
+.fold-head:hover{background:var(--bg-hover)}
+.fold-arrow{display:inline-flex;align-items:center;color:var(--ink-muted);transition:transform .18s ease}
+.fold-arrow.open{transform:rotate(90deg)}
+.cat-group-head{
+  width:100%;border:0;border-top:1px solid var(--divider);border-bottom:1px solid var(--divider);
+  background:var(--glass-input);padding:8px 16px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  cursor:pointer;text-align:left;font-size:12px;font-weight:700;color:var(--ink-muted);
+  transition:background .14s ease;
+}
+.cat-group-head:hover{background:var(--bg-hover)}
+.row.is-off{opacity:.62}
+
+body.mode-magnetic .sidebar{display:none}
+body.mode-magnetic .magnetic-tabs{display:flex}
+body.mode-magnetic .main-scroll{padding:12px}
+body.mode-magnetic .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+body.mode-magnetic .grid-2,body.mode-magnetic .swatch-grid{grid-template-columns:1fr}
+@media (max-width:540px){
+  .sidebar{display:none}
+  .magnetic-tabs{display:flex}
+  .main-scroll{padding:12px}
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-2,.swatch-grid{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important;animation:none !important}
+}
+</style>
+</head>
+<body data-lang="__LANG__" data-theme="__THEME__" class="mode-desktop">
+<div class="shell">
+  <header class="topbar">
+    <div class="top-left">
+      <div class="brand">
+        <span class="brand-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/></svg></span>
+        <span id="brandName">GeminiMate</span>
+      </div>
+      <span class="pill" id="statusPill"><span class="dot" id="statusDot"></span><span id="statusText">...</span></span>
+    </div>
+    <div class="top-right">
+      <button class="btn sm" id="btnReadonly" type="button"></button>
+      <button class="btn sm danger" id="btnHalt" type="button"></button>
+      <button class="btn sm" id="btnMagnetic" type="button"></button>
+    </div>
+  </header>
+
+  <nav class="magnetic-tabs" id="magTabs"></nav>
+
+  <div class="workspace-body">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="content-wrap">
+      <div class="pending-bar" id="pendingBar"></div>
+      <main class="main-scroll">
+        <div class="main-inner" id="mainPanel"></div>
+      </main>
+      <footer class="composer" id="composerBar">
+        <div class="tpl-row" id="tplRow"></div>
+        <div class="composer-row">
+          <input class="input" id="steerInput" type="text">
+          <button class="btn warn sm" id="btnSteerHalt" type="button"></button>
+          <button class="btn primary sm" id="btnSendSteer" type="button"></button>
+        </div>
+      </footer>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="gmModal" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
+        <span id="modalTitle"></span>
+        <span id="modalSub" class="row-sub mono" style="margin:0;display:none"></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <button class="help-dot" id="modalHelpBtn" type="button" style="display:none">?</button>
+        <button class="btn sm" id="modalCloseBtn" type="button">✕</button>
+      </div>
+    </div>
+    <div id="modalHelpDrawer" class="modal-help-box" style="display:none"></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+<div class="toast" id="gmToast"></div>
+
+<script>
+(function(){
+const I18N = __I18N_JSON__;
+const THEME_LIST = __THEMES_JSON__;
+const ICONS = {
+  activity: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  ledger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>',
+  timemachine: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
+  workspaces: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  tunnel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  permissions: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/><path d="M9.5 12.5l1.8 1.8 3.5-3.8"/></svg>',
+  tools: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4z"/><path d="M19 16l.8 1.8 1.8.8-1.8.8-.8 1.8-.8-1.8-1.8-.8 1.8-.8z"/></svg>',
+  mcps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="9" y="14" width="6" height="6" rx="1.5"/><path d="M7 10v2h10v-2M12 12v2"/></svg>',
+  remote: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><polyline points="7 9 9.5 11 7 13"/><line x1="11.5" y1="13" x2="15" y2="13"/></svg>',
+  preferences: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>',
+  magnet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15V9a6 6 0 0 1 12 0v6"/><path d="M6 15v3a2 2 0 0 0 2 2h1v-5H6zm12 0v3a2 2 0 0 1-2 2h-1v-5h3z"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+};
+
+const STATE = {
+  lang: document.body.dataset.lang || "zh-CN",
+  theme: document.body.dataset.theme || "cupertino-light",
+  section: "activity",
+  magnetic: false,
+  period: "7d",
+  activityQuery: "",
+  activityCat: "all",
+  collapseReads: true,
+  showTunnelLogs: false,
+  builtinBoxOpen: localStorage.getItem("gm_builtin_open") !== "0",
+  collapsedCats: {},
+  skillQuery: "",
+  skillAgent: "all",
+  skillGroupBy: localStorage.getItem("gm_skill_groupby") || "series",
+  collapsedSkillGroups: {},
+  mcpQuery: "",
+  mcpSortAsc: localStorage.getItem("gm_mcp_sort") !== "desc",
+  mcpClosedOpen: false,
+  expandedMcpTools: {},
+  sshChecking: {},
+  sshAutoProbedAt: 0,
+  tunnelTutTab: null,
+  tunnelTutOpen: localStorage.getItem("gm_tut_open") !== "0",
+  tunnelStarting: false,
+  tunnelPinging: false,
+  tunnelPingedAt: 0,
+  showBasicPwd: false,
+  showOauthPwd: false,
+  data: null,
+  events: [],
+  ledger: null,
+  snapshots: [],
+  extensions: null,
+};
+
+function $(sel){ return document.querySelector(sel); }
+function t(key){ const dict = I18N[STATE.lang] || I18N["zh-CN"]; return dict[key] || key; }
+function esc(v){ return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
+function nativeBridge(){ return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gmNative ? window.webkit.messageHandlers.gmNative : null; }
+function switchControl(id, checked, attrs){
+  return `<label class="gm-switch"><input type="checkbox" ${id?`id="${esc(id)}"`:""} ${attrs||""} ${checked?"checked":""}><span class="gm-track"></span></label>`;
+}
+
+let toastTimer = null;
+function showToast(msg, isError){
+  const el = $("#gmToast");
+  const flat = String(msg == null ? "" : msg).replace(/[\r\n]+/g, " ").trim();
+  const clamped = flat.length > 120 ? flat.slice(0, 119).trimEnd() + "…" : flat;
+  el.textContent = clamped;
+  el.classList.toggle("err", !!isError);
+  el.classList.add("open");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("open"), isError ? 4200 : 2200);
+}
+
+async function runAction(btn, fn){
+  if(btn) btn.disabled = true;
+  try{
+    return await fn();
+  }catch(err){
+    showToast(err && err.message ? err.message : String(err), true);
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+
+function syncNativeAppearance(){
+  const bridge = nativeBridge();
+  if(bridge){
+    try{ bridge.postMessage({action:"setAppearance", dark: STATE.theme === "native-dark"}); }catch(_e){}
+  }
+}
+
+function copyText(text){
+  const bridge = nativeBridge();
+  if(bridge){
+    try{ bridge.postMessage({action:"copy", text:String(text)}); showToast(t("copied")); return; }catch(_e){}
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(String(text)).then(() => showToast(t("copied"))).catch(() => {});
+  }
+}
+
+let oauthPollTimer = null;
+function stopOAuthPoll(){
+  if(oauthPollTimer){ clearInterval(oauthPollTimer); oauthPollTimer = null; }
+}
+function openExternalUrl(url){
+  const bridge = nativeBridge();
+  if(bridge){
+    try{ bridge.postMessage({action:"openExternal", url:String(url)}); return; }catch(_e){}
+  }
+  window.open(String(url), "_blank", "noopener");
+}
+
+function setModalSubtitle(text){
+  const el = $("#modalSub");
+  if(!el) return;
+  if(text){ el.textContent = text; el.style.display = "block"; }
+  else { el.textContent = ""; el.style.display = "none"; }
+}
+function setModalHelp(htmlContent){
+  const btn = $("#modalHelpBtn");
+  const drawer = $("#modalHelpDrawer");
+  if(!btn || !drawer) return;
+  drawer.style.display = "none";
+  if(htmlContent){
+    drawer.innerHTML = htmlContent;
+    btn.style.display = "inline-flex";
+    btn.onclick = () => { drawer.style.display = drawer.style.display === "none" ? "block" : "none"; };
+  } else {
+    drawer.innerHTML = "";
+    btn.style.display = "none";
+    btn.onclick = null;
+  }
+}
+
+function openModal(title, bodyHtml, buttons){
+  stopOAuthPoll();
+  setModalSubtitle("");
+  setModalHelp("");
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = bodyHtml;
+  const foot = $("#modalFoot");
+  foot.style.justifyContent = "flex-end";
+  foot.innerHTML = "";
+  (buttons || [{label: t("btn_close"), cls:"btn", onClick: closeModal}]).forEach(btn => {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = btn.cls || "btn";
+    el.textContent = btn.label;
+    el.onclick = () => btn.onClick && runAction(el, async () => btn.onClick());
+    foot.appendChild(el);
+  });
+  $("#gmModal").classList.add("open");
+}
+function closeModal(){ stopOAuthPoll(); setModalHelp(""); $("#gmModal").classList.remove("open"); }
+$("#modalCloseBtn").onclick = closeModal;
+$("#gmModal").onclick = e => { if(e.target === $("#gmModal")) closeModal(); };
+
+async function api(url, opts){
+  const res = await fetch(url, opts || {});
+  const payload = await res.json().catch(() => ({}));
+  if(!res.ok) throw new Error(payload.error || ("HTTP " + res.status));
+  return payload;
+}
+async function postApi(url, body){
+  return api(url, {method:"POST", headers:{"Content-Type":"application/json", "X-GeminiMate-CSRF":"1"}, body: JSON.stringify(body || {})});
+}
+
+function isEditingForm(){
+  const active = document.activeElement;
+  if(!active) return false;
+  const panel = $("#mainPanel");
+  return !!(panel && panel.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+}
+
+const GROUPS = [
+  {title:"group_monitor", items:[["activity","nav_activity"],["ledger","nav_ledger"],["timemachine","nav_timemachine"]]},
+  {title:"group_workspace", items:[["workspaces","nav_workspaces"],["rules","nav_rules"]]},
+  {title:"group_security", items:[["tunnel","nav_tunnel"],["permissions","nav_permissions"]]},
+  {title:"group_ai", items:[["tools","nav_tools"],["skills","nav_skills"],["mcps","nav_mcps"],["remote","nav_remote"]]},
+  {title:"group_system", items:[["preferences","nav_preferences"]]},
+];
+const MAG_TABS = [["activity","tab_activity"],["timemachine","tab_timemachine"],["workspaces","tab_tasks"],["tunnel","tab_quick"]];
+
+function renderChrome(){
+  const g = (STATE.data && STATE.data.guard) || {};
+  const dot = $("#statusDot");
+  const text = $("#statusText");
+  dot.className = "dot";
+  if(g.halted){ dot.classList.add("halted"); text.textContent = t("status_halted"); }
+  else if(g.read_only){ dot.classList.add("readonly"); text.textContent = t("status_readonly"); }
+  else if(g.pending && g.pending.length){ dot.classList.add("pending"); text.textContent = t("status_pending"); }
+  else if(g.running){ dot.classList.add("running"); text.textContent = t("status_running"); }
+  else { text.textContent = t("status_ready"); }
+
+  $("#btnReadonly").innerHTML = ICONS.lock + `<span>${esc(g.read_only ? t("btn_unlock") : t("btn_readonly"))}</span>`;
+  $("#btnHalt").innerHTML = ICONS.stop + `<span>${esc(g.halted ? t("btn_resume") : t("btn_halt"))}</span>`;
+  $("#btnMagnetic").innerHTML = (STATE.magnetic ? ICONS.expand : ICONS.magnet) + `<span>${esc(STATE.magnetic ? t("mode_expand") : t("mode_magnetic"))}</span>`;
+  $("#steerInput").placeholder = t("composer_placeholder");
+  $("#btnSteerHalt").innerHTML = ICONS.bolt + `<span>${esc(t("btn_steer_halt"))}</span>`;
+  $("#btnSendSteer").textContent = t("btn_send");
+
+  const tplRow = $("#tplRow");
+  tplRow.innerHTML = "";
+  ["tpl_explain","tpl_options","tpl_test"].forEach(k => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn sm"; b.textContent = t(k);
+    b.onclick = () => { $("#steerInput").value = t(k); $("#steerInput").focus(); };
+    tplRow.appendChild(b);
+  });
+
+  const side = $("#sidebar");
+  side.innerHTML = GROUPS.map(grp => `<div class="nav-group"><div class="nav-group-title">${esc(t(grp.title))}</div>` +
+    grp.items.map(([id, key]) => `<button type="button" class="nav-btn ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("") +
+    `</div>`).join("");
+  side.querySelectorAll("[data-sec]").forEach(btn => { btn.onclick = () => switchSection(btn.dataset.sec); });
+
+  const mag = $("#magTabs");
+  mag.innerHTML = MAG_TABS.map(([id, key]) => `<button type="button" class="mag-tab ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("");
+  mag.querySelectorAll("[data-sec]").forEach(btn => { btn.onclick = () => switchSection(btn.dataset.sec); });
+
+  renderPendingBar();
+}
+
+function renderPendingBar(){
+  const bar = $("#pendingBar");
+  const pending = (STATE.data && STATE.data.guard && STATE.data.guard.pending) || [];
+  if(!pending.length){ bar.classList.remove("open"); bar.innerHTML = ""; return; }
+  const item = pending[0];
+  bar.classList.add("open");
+  bar.innerHTML = `<div><div class="row-title">${esc(t("pending_title"))}</div><div class="row-sub mono">${esc(item.tool)}: ${esc(item.target)}</div></div>` +
+    `<div style="display:flex;gap:6px;flex-wrap:wrap">` +
+    `<button type="button" class="btn primary sm" data-act="allow">${esc(t("approve_once"))}</button>` +
+    `<button type="button" class="btn sm" data-act="allow_session">${esc(t("approve_session"))}</button>` +
+    `<button type="button" class="btn danger sm" data-act="deny">${esc(t("approve_deny"))}</button>` +
+    `</div>`;
+  bar.querySelectorAll("[data-act]").forEach(btn => {
+    btn.onclick = () => runAction(btn, async () => {
+      await postApi("/api/approvals/" + encodeURIComponent(item.id), {decision: btn.dataset.act});
+      await refreshAll();
+    });
+  });
+}
+
+function secHeader(titleKey, helpKey){
+  const helpBtn = helpKey ? `<button type="button" class="help-dot" title="${esc(t(helpKey))}" data-help="${esc(t(helpKey))}">?</button>` : "";
+  return `<div class="sec-head"><h1 class="sec-title">${esc(t(titleKey))}${helpBtn}</h1><div id="secRight"></div></div>`;
+}
+
+function bindHelpDots(){
+  $("#mainPanel").querySelectorAll("[data-help]").forEach(el => {
+    el.onclick = () => openModal("?", `<p style="margin:0">${esc(el.dataset.help)}</p>`);
+  });
+}
+
+function formatDiff(diffText){
+  if(!diffText) return "<div class='row-sub'>No diff</div>";
+  return "<div class='diff-box'>" + diffText.split("\n").map(line => {
+    if(line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc(line)}</span>`;
+    if(line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc(line)}</span>`;
+    return `<span>${esc(line)}</span>`;
+  }).join("\n") + "</div>";
+}
+
+async function switchSection(sec){
+  STATE.section = sec;
+  renderChrome();
+  try{
+    if(sec === "ledger") await loadLedger();
+    if(sec === "timemachine") await loadSnapshots();
+    if(["skills","mcps","remote","tools"].includes(sec)) await loadExtensions();
+  }catch(err){
+    showToast(err.message, true);
+  }
+  renderSection();
+}
+
+function renderActivity(){
+  const panel = $("#mainPanel");
+  let items = (STATE.events || []).slice().reverse();
+  if(STATE.activityCat !== "all"){
+    items = items.filter(ev => {
+      if(STATE.activityCat === "write") return ["write","edit","restore"].includes(ev.tool);
+      return ev.tool === STATE.activityCat;
+    });
+  }
+  if(STATE.activityQuery.trim()){
+    const q = STATE.activityQuery.trim().toLowerCase();
+    items = items.filter(ev => `${ev.tool||""} ${ev.target||""} ${ev.reason||""}`.toLowerCase().includes(q));
+  }
+  const grouped = [];
+  items.forEach(ev => {
+    if(STATE.collapseReads && ev.tool === "read" && grouped.length && grouped[grouped.length - 1]._readGroup){
+      grouped[grouped.length - 1].items.push(ev);
+    } else if(STATE.collapseReads && ev.tool === "read"){
+      grouped.push({_readGroup:true, items:[ev]});
+    } else {
+      grouped.push(ev);
+    }
+  });
+
+  panel.innerHTML = secHeader("nav_activity") +
+    `<div class="card card-pad" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">` +
+    `<input class="input" id="actSearch" style="flex:1;min-width:160px" value="${esc(STATE.activityQuery)}" placeholder="${esc(t("search_placeholder"))}">` +
+    `<div class="seg">${[["all","filter_all"],["write","filter_write"],["bash","filter_bash"],["read","filter_read"]].map(([c,k]) => `<button type="button" class="${STATE.activityCat===c?"on":""}" data-cat="${c}">${esc(t(k))}</button>`).join("")}</div>` +
+    `<label class="gm-switch-row">${switchControl("chkCollapse", STATE.collapseReads, "")}<span>${esc(t("collapse_reads"))}</span></label>` +
+    `<button type="button" class="btn sm" id="btnExportReport">${esc(t("export_report"))}</button>` +
+    `</div>` +
+    `<div class="card">${grouped.length ? grouped.map(item => {
+      if(item._readGroup){
+        return `<div class="row"><div><div class="row-title">read × ${item.items.length}</div><div class="row-sub mono">${esc(item.items.map(x => x.target).slice(0,3).join(", "))}</div></div><span class="badge">read</span></div>`;
+      }
+      const when = new Date((item.timestamp || 0) * 1000).toLocaleTimeString();
+      const badgeCls = item.denied ? "bad" : (item.rolled_back ? "warn" : "ok");
+      const delta = (item.added || item.removed) ? ` (+${item.added||0} / -${item.removed||0})` : "";
+      const dur = item.duration_ms ? ` · ${item.duration_ms}ms` : "";
+      const snapBtn = item.snapshot_id ? `<button type="button" class="btn sm" data-snap="${esc(item.snapshot_id)}">${esc(t("tm_diff"))}</button>` : "";
+      const logBtn = item.full_log ? `<button type="button" class="btn sm" data-log="${esc(item.full_log)}">Log</button>` : "";
+      return `<div class="row"><div><div class="row-title"><span class="badge ${badgeCls}">${esc(item.tool||"sys")}</span> ${esc(item.target||"")}${esc(delta)}</div><div class="row-sub">${esc(when)}${esc(dur)}${item.reason?" · "+esc(item.reason):""}</div></div><div style="display:flex;gap:6px">${snapBtn}${logBtn}</div></div>`;
+    }).join("") : `<div class="card-pad row-sub">${esc(t("no_events"))}</div>`}</div>`;
+
+  $("#actSearch").oninput = e => {
+    const pos = e.target.selectionStart;
+    STATE.activityQuery = e.target.value;
+    renderActivity();
+    const box = $("#actSearch");
+    if(box){ box.focus(); if(typeof pos === "number") box.setSelectionRange(pos, pos); }
+  };
+  panel.querySelectorAll("[data-cat]").forEach(b => { b.onclick = () => { STATE.activityCat = b.dataset.cat; renderActivity(); }; });
+  $("#chkCollapse").onchange = e => { STATE.collapseReads = e.target.checked; renderActivity(); };
+  $("#btnExportReport").onclick = () => runAction($("#btnExportReport"), async () => {
+    const res = await api("/api/report");
+    openModal(t("export_report"), `<textarea rows="12" readonly>${esc(res.markdown)}</textarea>`, [
+      {label: t("btn_copy"), cls:"btn primary", onClick: () => copyText(res.markdown)},
+      {label: t("btn_close"), cls:"btn", onClick: closeModal},
+    ]);
+  });
+  panel.querySelectorAll("[data-snap]").forEach(btn => {
+    btn.onclick = () => runAction(btn, async () => {
+      const diff = await api("/api/snapshots/diff?id=" + encodeURIComponent(btn.dataset.snap));
+      openModal(t("tm_diff"), diff.binary ? "<p>Binary file</p>" : formatDiff(diff.diff));
+    });
+  });
+  panel.querySelectorAll("[data-log]").forEach(btn => {
+    btn.onclick = () => runAction(btn, async () => {
+      const res = await fetch("/api/logs?name=" + encodeURIComponent(btn.dataset.log));
+      const txt = await res.text();
+      openModal("Log", `<textarea class="mono" rows="16" readonly>${esc(txt)}</textarea>`);
+    });
+  });
+}
+
+function renderLedger(){
+  const panel = $("#mainPanel");
+  const l = STATE.ledger || {calls:0, net_lines:0, duration_ms:0, denied:0, rolled_back:0, daily:[], projects:[], slow_commands:[]};
+  const maxDay = Math.max(1, ...(l.daily || []).map(d => d.count || 0));
+  panel.innerHTML = secHeader("nav_ledger") +
+    `<div class="card card-pad" style="display:flex;justify-content:space-between;align-items:center"><div class="seg">${[["7d","period_7d"],["30d","period_30d"],["all","period_all"]].map(([p,k]) => `<button type="button" class="${STATE.period===p?"on":""}" data-per="${p}">${esc(t(k))}</button>`).join("")}</div><button type="button" class="btn sm" id="btnRefLedger">${esc(t("btn_refresh"))}</button></div>` +
+    `<div class="grid-4">` +
+    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_calls"))}</div><div class="kpi-val">${l.calls||0}</div></div>` +
+    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_net_lines"))}</div><div class="kpi-val">${l.net_lines>=0?"+"+(l.net_lines||0):l.net_lines}</div></div>` +
+    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_duration"))}</div><div class="kpi-val">${Math.round((l.duration_ms||0)/1000)}s</div></div>` +
+    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_guards"))}</div><div class="kpi-val">${l.denied||0} / ${l.rolled_back||0}</div></div>` +
+    `</div>` +
+    `<div class="card card-pad"><div class="row-title">${esc(t("chart_daily"))}</div><div class="bars">${(l.daily||[]).map(d => `<div class="bar-col" title="${esc(d.date)}: ${d.count}"><div class="bar-fill" style="height:${Math.max(4, Math.round((d.count||0)/maxDay*80))}px"></div><div class="bar-lbl">${esc((d.date||"").slice(8))}</div></div>`).join("")}</div></div>` +
+    `<div class="grid-2">` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("chart_projects"))}</div></div>${(l.projects||[]).map(p => `<div class="row"><span class="row-sub">${esc(p.workspace)}</span><span class="badge">${p.lines}</span></div>`).join("") || "<div class='card-pad row-sub'>-</div>"}</div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("chart_slow"))}</div></div>${(l.slow_commands||[]).map(c => `<div class="row"><span class="row-sub mono">${esc(c.command)}</span><span class="badge">${c.duration_ms}ms</span></div>`).join("") || "<div class='card-pad row-sub'>-</div>"}</div>` +
+    `</div>`;
+  panel.querySelectorAll("[data-per]").forEach(b => { b.onclick = () => runAction(b, async () => { STATE.period = b.dataset.per; await loadLedger(); renderLedger(); }); });
+  $("#btnRefLedger").onclick = () => runAction($("#btnRefLedger"), async () => { await loadLedger(); renderLedger(); });
+}
+
+function renderTimeMachine(){
+  const panel = $("#mainPanel");
+  const snaps = STATE.snapshots || [];
+  panel.innerHTML = secHeader("nav_timemachine") +
+    `<div class="card card-pad" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">` +
+    `<input class="input" id="cpLabel" style="flex:1;min-width:160px" placeholder="${esc(t("tm_checkpoint"))}">` +
+    `<button type="button" class="btn primary sm" id="btnNewCp">${esc(t("tm_checkpoint"))}</button></div>` +
+    `<div class="card">${snaps.length ? snaps.map(s => `<div class="row"><div><div class="row-title"><span class="badge ${s.kind==="manual"?"ok":""}">${esc(s.kind||"auto")}</span> ${esc(s.label||s.path)}</div><div class="row-sub mono">${esc(s.path)} · ${new Date((s.created_at||0)*1000).toLocaleString()}</div></div><div style="display:flex;gap:6px"><button type="button" class="btn sm" data-diff="${esc(s.id)}">${esc(t("tm_diff"))}</button><button type="button" class="btn sm" data-res="${esc(s.id)}">${esc(t("tm_restore"))}</button><button type="button" class="btn warn sm" data-fork="${esc(s.id)}">${esc(t("tm_fork"))}</button></div></div>`).join("") : `<div class="card-pad row-sub">${esc(t("tm_empty"))}</div>`}</div>`;
+
+  $("#btnNewCp").onclick = () => runAction($("#btnNewCp"), async () => {
+    await postApi("/api/snapshots", {label: $("#cpLabel").value});
+    showToast(t("saved")); await loadSnapshots(); renderTimeMachine();
+  });
+  panel.querySelectorAll("[data-diff]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const diff = await api("/api/snapshots/diff?id=" + encodeURIComponent(b.dataset.diff));
+      openModal(t("tm_diff"), diff.binary ? "<p>Binary</p>" : formatDiff(diff.diff));
+    });
+  });
+  panel.querySelectorAll("[data-res]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      await postApi("/api/snapshots/restore", {id: b.dataset.res, fork: false});
+      showToast(t("saved")); await loadSnapshots(); renderTimeMachine();
+    });
+  });
+  panel.querySelectorAll("[data-fork]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const res = await postApi("/api/snapshots/restore", {id: b.dataset.fork, fork: true});
+      if(res.handoff) copyText(res.handoff);
+      openModal(t("tm_fork"), `<textarea rows="6" readonly>${esc(res.handoff || "")}</textarea>`, [
+        {label: t("btn_copy"), cls:"btn primary", onClick: () => copyText(res.handoff || "")},
+        {label: t("btn_close"), cls:"btn", onClick: closeModal},
+      ]);
+      await loadSnapshots(); renderTimeMachine();
+    });
+  });
+}
+
+function autoAliasFromPath(folderPath){
+  const tail = String(folderPath || "").split("/").filter(Boolean).pop() || "";
+  return tail.replace(/[^\w\u4e00-\u9fff-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").slice(0, 48) || "mount";
+}
+
+function applyPickedPath(target, picked){
+  if(!picked) return;
+  if(target === "workspace"){
+    runAction(null, async () => {
+      await postApi("/api/workspaces", {action:"set_main", path:picked});
+      showToast(t("saved"));
+      await refreshAll();
+    });
+  } else if(target === "mount"){
+    if($("#mntPath")) $("#mntPath").value = picked;
+    if($("#mntAlias") && !$("#mntAlias").value.trim()) $("#mntAlias").value = autoAliasFromPath(picked);
+  } else if(target === "tunnel_cred"){
+    if($("#tnCred")) $("#tnCred").value = picked;
+  } else if(target === "ssh_key"){
+    if($("#sshKey")) $("#sshKey").value = picked;
+  } else if(target === "ssh_modal_key"){
+    if($("#sshMKey")) $("#sshMKey").value = picked;
+  } else if(target === "skill_import_dir"){
+    if($("#skImpDir")) $("#skImpDir").value = picked;
+  }
+}
+
+function pickPath(mode, target){
+  const bridge = nativeBridge();
+  const actionName = mode === "file" ? "pickFile" : "pickFolder";
+  if(bridge){
+    try{ bridge.postMessage({action: actionName, target}); return; }catch(_e){}
+  }
+  runAction(null, async () => {
+    const d = await postApi("/api/pick-folder", {mode: mode || "folder"});
+    if(!d.cancelled && d.path) applyPickedPath(target, d.path);
+  });
+}
+
+window.__gmPickedPath = function(target, picked){ applyPickedPath(target, picked); return true; };
+window.__gmPickedFolder = window.__gmPickedPath;
+window.__gmSetMagnetic = function(on){
+  STATE.magnetic = !!on;
+  document.body.classList.toggle("mode-magnetic", STATE.magnetic);
+  document.body.classList.toggle("mode-desktop", !STATE.magnetic);
+  if(STATE.magnetic && !["activity","timemachine","workspaces","tunnel"].includes(STATE.section)){
+    STATE.section = "activity";
+  }
+  renderChrome();
+  renderSection();
+};
+
+function renderWorkspaces(){
+  const panel = $("#mainPanel");
+  const ws = (STATE.data && STATE.data.workspace) || {};
+  const tasks = (STATE.data && STATE.data.tasks) || {};
+  const recent = (ws.recent || []).filter(p => p && p !== ws.root).slice(0, 6);
+  panel.innerHTML = secHeader("nav_workspaces") +
+    `<div class="card"><div class="row"><div><div class="row-title">${esc(t("ws_current"))}</div><div class="row-sub mono">${esc(ws.root || t("ws_unset"))}</div></div><div style="display:flex;gap:6px"><button type="button" class="btn primary sm" id="btnPickWs">${ICONS.folder}<span>${esc(t("ws_choose"))}</span></button></div></div>` +
+    `<div class="card-pad" style="display:flex;gap:8px"><input class="input mono" id="wsManualPath" value="${esc(ws.root||"")}" placeholder="/path/to/project"><button type="button" class="btn sm" id="btnSetWs">${esc(t("btn_save"))}</button></div>` +
+    (recent.length ? `<div class="row-sub" style="padding:0 16px 6px">${esc(t("ws_recent"))}</div><div class="chip-row">${recent.map(p => `<button type="button" class="chip mono" data-recws="${esc(p)}" title="${esc(p)}">${esc(p.split("/").slice(-2).join("/") || p)}</button>`).join("")}</div>` : "") +
+    `</div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("ws_mounts"))}</div></div>` +
+    (ws.mounts || []).map(m => `<div class="row"><div><div class="row-title">@${esc(m.alias)}</div><div class="row-sub mono">${esc(m.path)}</div></div><div style="display:flex;gap:10px;align-items:center"><label class="gm-switch-row">${switchControl("", m.read_only, `data-mro="${esc(m.alias)}"`)}<span>${esc(t("ws_readonly_opt"))}</span></label><button type="button" class="btn danger sm" data-mdel="${esc(m.alias)}">${esc(t("btn_delete"))}</button></div></div>`).join("") +
+    `<div class="card-pad grid-2"><input class="input" id="mntAlias" placeholder="${esc(t("ws_alias"))}"><div style="display:flex;gap:6px"><input class="input mono" id="mntPath" placeholder="${esc(t("ws_path"))}"><button type="button" class="btn sm" id="btnPickMnt">${ICONS.folder}</button></div></div>` +
+    `<div class="card-pad" style="padding-top:0;display:flex;justify-content:space-between;align-items:center"><label class="gm-switch-row">${switchControl("mntRo", true, "")}<span>${esc(t("ws_readonly_opt"))}</span></label><button type="button" class="btn primary sm" id="btnAddMnt">${esc(t("ws_add_mount"))}</button></div></div>` +
+    `<div class="card card-pad"><div class="row-title" style="margin-bottom:8px">${esc(t("ws_tasks_preview"))}</div><div class="grid-2"><div><div class="row-sub mono">tasks/todo.md</div><div class="diff-box">${esc(tasks.todo || "-")}</div></div><div><div class="row-sub mono">tasks/summary.md</div><div class="diff-box">${esc(tasks.summary || "-")}</div></div></div></div>`;
+
+  $("#btnPickWs").onclick = () => pickPath("folder", "workspace");
+  $("#btnPickMnt").onclick = () => pickPath("folder", "mount");
+  $("#btnSetWs").onclick = () => runAction($("#btnSetWs"), async () => {
+    await postApi("/api/workspaces", {action:"set_main", path:$("#wsManualPath").value});
+    showToast(t("saved")); await refreshAll();
+  });
+  panel.querySelectorAll("[data-recws]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      await postApi("/api/workspaces", {action:"set_main", path:b.dataset.recws});
+      showToast(t("saved")); await refreshAll();
+    });
+  });
+  $("#btnAddMnt").onclick = () => runAction($("#btnAddMnt"), async () => {
+    await postApi("/api/workspaces", {action:"add_mount", alias:$("#mntAlias").value, path:$("#mntPath").value, read_only:$("#mntRo").checked});
+    showToast(t("saved")); await refreshAll();
+  });
+  panel.querySelectorAll("[data-mro]").forEach(el => {
+    el.onchange = () => runAction(null, async () => {
+      await postApi("/api/workspaces", {action:"update_mount", alias:el.dataset.mro, read_only:el.checked});
+      await refreshAll();
+    });
+  });
+  panel.querySelectorAll("[data-mdel]").forEach(el => {
+    el.onclick = () => runAction(el, async () => {
+      await postApi("/api/workspaces", {action:"remove_mount", alias:el.dataset.mdel});
+      await refreshAll();
+    });
+  });
+}
+
+function renderRules(){
+  const panel = $("#mainPanel");
+  const r = (STATE.data && STATE.data.agent_rules) || {active_file:"AGENTS.md", files:{}, templates:{}, auto_inject_rules:true};
+  const file = r.active_file || "AGENTS.md";
+  const content = (r.files && r.files[file]) || "";
+  panel.innerHTML = secHeader("nav_rules", "rules_hint") +
+    `<div class="card"><div class="row"><label class="gm-switch-row">${switchControl("chkInjectRules", !!r.auto_inject_rules, "")}<span>${esc(t("rules_auto_inject"))}</span></label><div style="display:flex;gap:6px"><select class="input" id="selRuleFile" style="width:auto"><option value="AGENTS.md" ${file==="AGENTS.md"?"selected":""}>AGENTS.md</option><option value="CLAUDE.md" ${file==="CLAUDE.md"?"selected":""}>CLAUDE.md</option></select><select class="input" id="selRuleTpl" style="width:auto"><option value="">${esc(t("rules_template"))}</option>${Object.entries(r.templates||{}).map(([k,v]) => `<option value="${esc(k)}">${esc(STATE.lang==="en-US"?v.title_en:v.title_zh)}</option>`).join("")}</select></div></div>` +
+    `<div class="card-pad"><textarea id="ruleEditor" rows="12" class="mono">${esc(content)}</textarea><div style="margin-top:10px;display:flex;justify-content:flex-end"><button type="button" class="btn primary sm" id="btnSaveRules">${esc(t("btn_save"))}</button></div></div></div>`;
+
+  $("#chkInjectRules").onchange = e => runAction(null, async () => { await postApi("/api/agent-rules", {auto_inject_rules:e.target.checked}); showToast(t("saved")); });
+  $("#selRuleFile").onchange = e => { $("#ruleEditor").value = (r.files && r.files[e.target.value]) || ""; };
+  $("#selRuleTpl").onchange = e => { const tpl = (r.templates||{})[e.target.value]; if(tpl) $("#ruleEditor").value = tpl.content; };
+  $("#btnSaveRules").onclick = () => runAction($("#btnSaveRules"), async () => {
+    await postApi("/api/agent-rules", {filename:$("#selRuleFile").value, content:$("#ruleEditor").value, auto_inject_rules:$("#chkInjectRules").checked});
+    showToast(t("saved")); await refreshAll();
+  });
+}
+
+function buildTunnelCardHtml(tn, isCompact){
+  const entry = tn.entry || "local";
+  const auth = tn.auth || "url-token";
+  const isLocal = entry === "local";
+  const isExternalActive = entry === "external" && !!tn.enabled && !!tn.auth_ready && !!tn.public_url;
+  const isPubOn = isLocal ? true : (entry === "external" ? isExternalActive : !!tn.running);
+  const sec = tn.secrets_masked || {};
+  const lat = tn.latency || {};
+
+  const statusLampCls = isLocal ? "online" : (isPubOn ? "online" : (tn.auth_ready ? "checking" : "offline"));
+  const statusHeadline = isLocal
+    ? t("tunnel_hero_local_ok")
+    : (entry === "external"
+      ? (isExternalActive ? t("tunnel_hero_ext_on") : t("tunnel_hero_stopped"))
+      : (tn.running ? t("tunnel_hero_pub_on") : t("tunnel_hero_stopped")));
+  const effectiveUrl = isLocal ? (tn.local_url || "127.0.0.1:28890/mcp") : (tn.public_url || tn.local_url || "");
+  const subNote = isLocal ? t("tunnel_hero_local_note") : (tn.missing_reason || tn.last_error || (tn.local_url ? `Local: ${tn.local_url}` : ""));
+
+  const localLatText = STATE.tunnelPinging
+    ? `${t("tunnel_lat_local")}: ${t("tunnel_lat_testing")}`
+    : (lat.local_ms != null ? `${t("tunnel_lat_local")}: ${lat.local_ms} ms` : (lat.local_ok === false ? `${t("tunnel_lat_local")}: ${t("tunnel_lat_fail")}` : `${t("tunnel_lat_local")}: --`));
+  const localLatCls = lat.local_ok === true ? "ok" : (lat.local_ok === false ? "bad" : "");
+  const showPubLat = !isLocal && isPubOn && !!tn.public_url;
+  const pubLatText = STATE.tunnelPinging
+    ? `${t("tunnel_lat_pub")}: ${t("tunnel_lat_testing")}`
+    : (lat.public_ms != null ? `${t("tunnel_lat_pub")}: ${lat.public_ms} ms` : (lat.public_ok === false ? `${t("tunnel_lat_pub")}: ${lat.public_error || t("tunnel_lat_fail")}` : `${t("tunnel_lat_pub")}: --`));
+  const pubLatCls = lat.public_ok === true ? "ok" : (lat.public_ok === false ? "bad" : "");
+
+  const authSegHtml = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">` +
+    (isLocal ? `<span class="badge">${esc(t("tunnel_auth_local_off"))}</span>` : "") +
+    `<div class="seg ${isLocal?"is-disabled":""}">` +
+    [["url-token","auth_url_token"],["bearer","auth_bearer"],["basic","auth_basic"],["oauth","auth_oauth"]].map(([v,k]) =>
+      `<button type="button" class="${(!isLocal && auth===v)?"on":""}" data-auth="${v}" ${isLocal?"disabled":""}>${esc(t(k))}</button>`
+    ).join("") +
+    `</div></div>`;
+
+  let entryFieldsHtml = "";
+  if(entry === "named"){
+    entryFieldsHtml = `<div class="card-pad grid-2" style="border-bottom:1px solid var(--divider)">` +
+      `<div><label class="field-lbl">${esc(t("tunnel_named_name_lbl"))}</label><input class="input" id="tnName" value="${esc(tn.tunnel_name||"")}" placeholder="geminimate"></div>` +
+      `<div><label class="field-lbl">${esc(t("tunnel_named_host_lbl"))}</label><input class="input" id="tnHost" value="${esc(tn.public_hostname||"")}" placeholder="mcp.example.com"></div>` +
+      `<div style="grid-column:1 / -1"><label class="field-lbl">${esc(t("tunnel_named_cred_lbl"))}</label><div style="display:flex;gap:8px"><input class="input mono" id="tnCred" value="${esc(tn.credentials_file||"")}" placeholder="~/.cloudflared/tunnel-id.json"><button type="button" class="btn sm" id="btnPickCred">${esc(t("pick_file"))}</button><button type="button" class="btn sm" id="btnSaveTunnel">${esc(t("tunnel_save_cfg"))}</button></div></div>` +
+      (!tn.cloudflared_available ? `<div style="grid-column:1 / -1"><span class="badge warn">${esc(t("tunnel_cf_missing"))}</span></div>` : "") +
+      `</div>`;
+  } else if(entry === "external"){
+    entryFieldsHtml = `<div class="card-pad" style="border-bottom:1px solid var(--divider)">` +
+      `<label class="field-lbl">${esc(t("tunnel_ext_url_lbl"))}</label>` +
+      `<div style="display:flex;gap:8px"><input class="input mono" id="tnExtUrl" value="${esc(tn.external_url||"")}" placeholder="mcp.example.com"><button type="button" class="btn sm" id="btnSaveTunnel">${esc(t("tunnel_save_cfg"))}</button></div>` +
+      `</div>`;
+  } else if(entry === "quick" && !tn.cloudflared_available){
+    entryFieldsHtml = `<div class="card-pad" style="border-bottom:1px solid var(--divider)"><span class="badge warn">${esc(t("tunnel_cf_missing"))}</span></div>`;
+  }
+
+  let authFieldsHtml = "";
+  if(!isLocal){
+    if(auth === "url-token" || auth === "bearer"){
+      const maskedTok = auth === "url-token" ? (sec.url_token || "") : (sec.bearer_token || "");
+      authFieldsHtml = `<div class="row" style="background:var(--glass-input)">` +
+        `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ok mono">${esc(maskedTok || "••••••••")}</span><span class="row-sub" style="margin:0">${esc(t("tunnel_token_ready_hint"))}</span></div>` +
+        `<button type="button" class="btn sm" id="btnRotate">${esc(t("tunnel_rotate"))}</button></div>`;
+    } else if(auth === "basic"){
+      authFieldsHtml = `<div class="card-pad grid-2" style="background:var(--glass-input);border-bottom:1px solid var(--divider)">` +
+        `<div><label class="field-lbl">${esc(t("tunnel_basic_user_lbl"))}</label><input class="input" id="tnBasicUser" value="${esc(sec.basic_username||"geminimate")}" placeholder="geminimate"></div>` +
+        `<div><label class="field-lbl">${esc(t("tunnel_basic_pwd_lbl"))}</label><div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnBasicPass" type="${STATE.showBasicPwd?"text":"password"}" placeholder="${sec.has_basic_password?"•••••••• (leave blank to keep)":"new password"}"><button type="button" class="input-icon-btn" id="btnToggleBasicPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div></div>` +
+        `</div>`;
+    } else if(auth === "oauth"){
+      authFieldsHtml = `<div class="card-pad" style="background:var(--glass-input);border-bottom:1px solid var(--divider)">` +
+        `<label class="field-lbl">${esc(t("tunnel_oauth_pwd_lbl"))}</label>` +
+        `<div style="display:flex;gap:8px"><div class="input-icon-wrap" style="flex:1"><input class="input" id="tnOauthPass" type="${STATE.showOauthPwd?"text":"password"}" placeholder="${sec.has_oauth_password?"•••••••• (leave blank to keep)":"OAuth password"}"><button type="button" class="input-icon-btn" id="btnToggleOauthPwd">${ICONS.eye}</button></div><button type="button" class="btn sm" id="btnSaveTunnelAuth">${esc(t("tunnel_save_cred"))}</button></div>` +
+        `</div>`;
+    }
+  }
+
+  let heroActionBtn = "";
+  if(entry === "quick"){
+    if(STATE.tunnelStarting){
+      heroActionBtn = `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" disabled>⏳ ${esc(t("tunnel_btn_starting"))}</button>`;
+    } else {
+      heroActionBtn = tn.running
+        ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_quick"))}</button>`
+        : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel">▶ ${esc(t("tunnel_btn_start_quick"))}</button>`;
+    }
+  } else if(entry === "named"){
+    heroActionBtn = tn.running
+      ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_named"))}</button>`
+      : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" ${STATE.tunnelStarting?"disabled":""}>▶ ${esc(t("tunnel_btn_start_named"))}</button>`;
+  } else if(entry === "external"){
+    heroActionBtn = isExternalActive
+      ? `<button type="button" class="btn danger btn-hero" id="btnStopTunnel">■ ${esc(t("tunnel_btn_stop_ext"))}</button>`
+      : `<button type="button" class="btn primary btn-hero" id="btnStartTunnel" ${STATE.tunnelStarting?"disabled":""}>▶ ${esc(t("tunnel_btn_start_ext"))}</button>`;
+  } else {
+    heroActionBtn = `<button type="button" class="btn primary btn-hero" id="btnCopyCfg">${ICONS.copy}<span>${esc(t("tunnel_copy_cfg"))}</span></button>`;
+  }
+
+  const logsHtml = !isCompact && STATE.showTunnelLogs && (tn.logs || []).length
+    ? `<div class="card-pad" style="padding-top:10px;border-top:1px solid var(--divider)"><div class="diff-box">${esc((tn.logs || []).join("\n"))}</div></div>` : "";
+
+  return `<div class="card">` +
+    `<div class="row"><div class="row-title">${esc(t("tunnel_entry"))}</div><div class="seg">${[["local","entry_local"],["quick","entry_quick"],["named","entry_named"],["external","entry_external"]].map(([v,k]) => `<button type="button" class="${entry===v?"on":""}" data-entry="${v}">${esc(t(k))}</button>`).join("")}</div></div>` +
+    `<div class="row"><div class="row-title">${esc(t("tunnel_auth"))}</div>${authSegHtml}</div>` +
+    entryFieldsHtml +
+    authFieldsHtml +
+    `<div class="hero-connect-bar">` +
+    `<div class="hero-left">` +
+    `<div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="lamp-dot ${statusLampCls}"></span><strong style="font-size:14.5px">${esc(statusHeadline)}</strong></div>` +
+    `<div class="mono" style="font-size:12.5px;color:var(--ink-secondary);word-break:break-all">${esc(effectiveUrl)}</div>` +
+    (subNote ? `<div class="row-sub" style="margin:0">${esc(subNote)}</div>` : "") +
+    `<div class="latency-row">` +
+    `<span class="latency-pill ${localLatCls}"><span class="status-dot ${localLatCls}"></span><span>${esc(localLatText)}</span></span>` +
+    (showPubLat ? `<span class="latency-pill ${pubLatCls}"><span class="status-dot ${pubLatCls}"></span><span>${esc(pubLatText)}</span></span>` : "") +
+    `<button type="button" class="btn sm" id="btnPingTunnel" ${STATE.tunnelPinging?"disabled":""}>${esc(STATE.tunnelPinging?t("tunnel_lat_testing"):t("tunnel_lat_ping"))}</button>` +
+    `</div></div>` +
+    `<div class="hero-right">` +
+    heroActionBtn +
+    `<button type="button" class="btn sm" id="btnCopyUrl">${ICONS.copy}<span>${esc(t("tunnel_copy_url"))}</span></button>` +
+    (!isLocal ? `<button type="button" class="btn sm" id="btnCopyCfg">${esc(t("tunnel_copy_cfg"))}</button>` : "") +
+    (!isCompact && (tn.logs||[]).length ? `<button type="button" class="btn sm" id="btnToggleTunnelLogs">${esc(t("tunnel_logs"))}</button>` : "") +
+    `</div></div>` +
+    logsHtml +
+    `</div>`;
+}
+
+function buildTunnelTutorialHtml(tn){
+  const curEntry = STATE.tunnelTutTab || (tn && tn.entry) || "local";
+  const stepBox = (titleKey, descKey, cmdText) => `<div class="tut-step">` +
+    `<div class="tut-step-title">${esc(t(titleKey))}</div>` +
+    `<div class="tut-step-desc">${esc(t(descKey))}</div>` +
+    (cmdText ? `<div class="cmd-bar"><span>${esc(cmdText)}</span><button type="button" class="btn sm" data-copycmd="${esc(cmdText)}">${ICONS.copy}<span>${esc(t("btn_copy"))}</span></button></div>` : "") +
+    `</div>`;
+
+  let bodyHtml = "";
+  if(curEntry === "local"){
+    bodyHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ok">${esc(t("tut_badge_nodomain"))}</span><span class="badge">${esc(t("tut_badge_noauth"))}</span><span class="row-sub" style="margin:0">${esc(t("tut_local_sum"))}</span></div>` +
+      `<div class="tut-step-list">` +
+      stepBox("tut_local_1_t", "tut_local_1_d", "") +
+      stepBox("tut_local_2_t", "tut_local_2_d", `{"mcpServers":{"geminimate":{"url":"${(tn && tn.local_url) || "127.0.0.1:28890/mcp"}"}}}`) +
+      `</div>`;
+  } else if(curEntry === "quick"){
+    bodyHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ok">${esc(t("tut_badge_nodomain"))}</span><span class="badge warn">${esc(t("tut_badge_authreq"))}</span><span class="row-sub" style="margin:0">${esc(t("tut_quick_sum"))}</span></div>` +
+      `<div class="tut-step-list">` +
+      stepBox("tut_quick_1_t", "tut_quick_1_d", "brew install cloudflared") +
+      stepBox("tut_quick_2_t", "tut_quick_2_d", "") +
+      stepBox("tut_quick_3_t", "tut_quick_3_d", "") +
+      `</div>`;
+  } else if(curEntry === "named"){
+    bodyHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge warn">${esc(t("tut_badge_domain"))}</span><span class="badge warn">${esc(t("tut_badge_authreq"))}</span><span class="row-sub" style="margin:0">${esc(t("tut_named_sum"))}</span></div>` +
+      `<div class="tut-step-list">` +
+      stepBox("tut_named_1_t", "tut_named_1_d", "cloudflared tunnel login\ncloudflared tunnel create geminimate\ncloudflared tunnel route dns geminimate mcp.example.com") +
+      stepBox("tut_named_2_t", "tut_named_2_d", "") +
+      stepBox("tut_named_3_t", "tut_named_3_d", "") +
+      `</div>`;
+  } else {
+    bodyHtml = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge warn">${esc(t("tut_badge_domain"))}</span><span class="badge warn">${esc(t("tut_badge_authreq"))}</span><span class="row-sub" style="margin:0">${esc(t("tut_external_sum"))}</span></div>` +
+      `<div class="tut-step-list">` +
+      stepBox("tut_external_1_t", "tut_external_1_d", "mcp.example.com {\n  reverse_proxy 127.0.0.1:28890\n}") +
+      stepBox("tut_external_2_t", "tut_external_2_d", "") +
+      `</div>`;
+  }
+
+  return `<div class="card" id="tunnelTutorialCard">` +
+    `<div class="row">` +
+    `<div class="row-title">${ICONS.rules}<span>${esc(t("tut_card_title"))}</span></div>` +
+    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+    `<div class="seg" id="tutSeg">${[["local","entry_local"],["quick","entry_quick"],["named","entry_named"],["external","entry_external"]].map(([v,k]) => `<button type="button" class="${curEntry===v?"on":""}" data-tut="${v}">${esc(t(k))}</button>`).join("")}</div>` +
+    `<button type="button" class="btn sm" id="btnToggleTut">${esc(STATE.tunnelTutOpen?t("tut_toggle_hide"):t("tut_toggle_show"))}</button>` +
+    `</div></div>` +
+    (STATE.tunnelTutOpen ? `<div class="card-pad">${bodyHtml}</div>` : "") +
+    `</div>`;
+}
+
+function probeTunnelLatency(silent){
+  if(STATE.tunnelPinging) return Promise.resolve();
+  STATE.tunnelPinging = true;
+  STATE.tunnelPingedAt = Date.now();
+  const pingBtn = $("#btnPingTunnel");
+  if(pingBtn){ pingBtn.disabled = true; pingBtn.textContent = t("tunnel_lat_testing"); }
+  return postApi("/api/tunnel", {action:"ping"})
+    .then(res => { if(STATE.data && res && res.tunnel) STATE.data.tunnel = res.tunnel; })
+    .catch(err => { if(!silent) showToast(err.message, true); })
+    .finally(() => {
+      STATE.tunnelPinging = false;
+      if(STATE.section === "tunnel" && !STATE.tunnelStarting && !isEditingForm()) renderSection();
+    });
+}
+
+function bindTunnelHandlers(panel){
+  function collectBody(){
+    const body = {};
+    if($("#tnName")) body.tunnel_name = $("#tnName").value;
+    if($("#tnCred")) body.credentials_file = $("#tnCred").value;
+    if($("#tnHost")) body.public_hostname = $("#tnHost").value;
+    if($("#tnExtUrl")) body.external_url = $("#tnExtUrl").value;
+    if($("#tnBasicUser")) body.basic_username = $("#tnBasicUser").value;
+    if($("#tnBasicPass") && $("#tnBasicPass").value) body.basic_password = $("#tnBasicPass").value;
+    if($("#tnOauthPass") && $("#tnOauthPass").value) body.oauth_password = $("#tnOauthPass").value;
+    return body;
+  }
+  if($("#btnPickCred")) $("#btnPickCred").onclick = () => pickPath("file", "tunnel_cred");
+  if($("#btnToggleBasicPwd")) $("#btnToggleBasicPwd").onclick = () => { STATE.showBasicPwd = !STATE.showBasicPwd; renderSection(); };
+  if($("#btnToggleOauthPwd")) $("#btnToggleOauthPwd").onclick = () => { STATE.showOauthPwd = !STATE.showOauthPwd; renderSection(); };
+  panel.querySelectorAll("[data-entry]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      STATE.tunnelTutTab = b.dataset.entry;
+      await postApi("/api/tunnel", {action:"update", entry:b.dataset.entry});
+      await refreshAll();
+    });
+  });
+  panel.querySelectorAll("[data-auth]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      await postApi("/api/tunnel", {action:"update", auth:b.dataset.auth});
+      await refreshAll();
+    });
+  });
+  if($("#btnRotate")) $("#btnRotate").onclick = () => runAction($("#btnRotate"), async () => {
+    await postApi("/api/tunnel", {action:"update", rotate_token:true});
+    showToast(t("saved")); await refreshAll();
+  });
+  ["#btnSaveTunnel", "#btnSaveTunnelAuth"].forEach(sel => {
+    if($(sel)) $(sel).onclick = () => runAction($(sel), async () => {
+      await postApi("/api/tunnel", {action:"update", ...collectBody()});
+      showToast(t("saved")); await refreshAll();
+    });
+  });
+  if($("#btnStartTunnel")) $("#btnStartTunnel").onclick = () => runAction($("#btnStartTunnel"), async () => {
+    STATE.tunnelStarting = true;
+    const startBtn = $("#btnStartTunnel");
+    if(startBtn){ startBtn.disabled = true; startBtn.textContent = "⏳ " + t("tunnel_btn_starting"); }
+    try{
+      await postApi("/api/tunnel", {action:"start", ...collectBody()});
+      STATE.tunnelStarting = false;
+      showToast(t("tunnel_started_ok"));
+      await refreshAll();
+      setTimeout(() => { if(STATE.section === "tunnel" && !STATE.tunnelStarting) probeTunnelLatency(true); }, 1200);
+    }catch(err){
+      STATE.tunnelStarting = false;
+      await refreshAll().catch(() => {});
+      throw err;
+    }
+  });
+  if($("#btnStopTunnel")) $("#btnStopTunnel").onclick = () => runAction($("#btnStopTunnel"), async () => {
+    await postApi("/api/tunnel", {action:"stop"});
+    await refreshAll();
+  });
+  if($("#btnPingTunnel")) $("#btnPingTunnel").onclick = () => probeTunnelLatency(false);
+  if($("#btnCopyUrl")) $("#btnCopyUrl").onclick = () => runAction($("#btnCopyUrl"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {});
+    copyText(snip.endpoint);
+  });
+  if($("#btnCopyCfg")) $("#btnCopyCfg").onclick = () => runAction($("#btnCopyCfg"), async () => {
+    const snip = await postApi("/api/tunnel/snippet", {});
+    copyText(snip.json);
+    openModal(t("tunnel_copy_cfg"), `<div class="row-sub mono" style="margin-bottom:8px">${esc(snip.endpoint)}</div><textarea rows="8" readonly class="mono">${esc(snip.json)}</textarea>`);
+  });
+  if($("#btnToggleTunnelLogs")) $("#btnToggleTunnelLogs").onclick = () => {
+    STATE.showTunnelLogs = !STATE.showTunnelLogs;
+    renderSection();
+  };
+  panel.querySelectorAll("[data-tut]").forEach(b => {
+    b.onclick = () => { STATE.tunnelTutTab = b.dataset.tut; STATE.tunnelTutOpen = true; renderTunnel(); };
+  });
+  if($("#btnToggleTut")) $("#btnToggleTut").onclick = () => {
+    STATE.tunnelTutOpen = !STATE.tunnelTutOpen;
+    try{ localStorage.setItem("gm_tut_open", STATE.tunnelTutOpen ? "1" : "0"); }catch(_e){}
+    renderTunnel();
+  };
+  panel.querySelectorAll("[data-copycmd]").forEach(b => {
+    b.onclick = () => copyText(b.dataset.copycmd || "");
+  });
+}
+
+function renderQuickControls(){
+  const panel = $("#mainPanel");
+  const g = (STATE.data && STATE.data.guard) || {};
+  const rules = g.security_rules || {restrict_workspace:true, hide_secrets:true};
+  const ws = (STATE.data && STATE.data.workspace) || {};
+  const tn = (STATE.data && STATE.data.tunnel) || {};
+  panel.innerHTML = secHeader("tab_quick") +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("quick_perm"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
+    `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("qRestrictWs", !!rules.restrict_workspace, "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("qHideSec", !!rules.hide_secrets, "")}</div></div>` +
+    `<div class="card"><div class="row"><div><div class="row-title">${esc(t("quick_workspace"))}</div><div class="row-sub mono">${esc(ws.root || t("ws_unset"))}</div></div><button type="button" class="btn sm" id="qPickWs">${ICONS.folder}<span>${esc(t("ws_choose"))}</span></button></div></div>` +
+    buildTunnelCardHtml(tn, true) +
+    `<div style="display:flex;justify-content:center;padding:4px 0 8px"><button type="button" class="btn sm" id="qOpenFull">${ICONS.expand}<span>${esc(t("open_full"))}</span></button></div>`;
+
+  panel.querySelectorAll("[data-pmode]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/control/mode", {mode:b.dataset.pmode}); await refreshAll(); }); });
+  $("#qRestrictWs").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {restrict_workspace:e.target.checked}); await refreshAll(); });
+  $("#qHideSec").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {hide_secrets:e.target.checked}); await refreshAll(); });
+  $("#qPickWs").onclick = () => pickPath("folder", "workspace");
+  bindTunnelHandlers(panel);
+  $("#qOpenFull").onclick = () => {
+    STATE.section = "preferences";
+    const bridge = nativeBridge();
+    if(bridge){ try{ bridge.postMessage({action:"setMagnetic", enabled:false}); return; }catch(_e){} }
+    window.__gmSetMagnetic(false);
+  };
+}
+
+function renderTunnel(){
+  if(STATE.magnetic){ renderQuickControls(); return; }
+  const panel = $("#mainPanel");
+  const tn = (STATE.data && STATE.data.tunnel) || {};
+  panel.innerHTML = secHeader("nav_tunnel", "tunnel_help") + buildTunnelCardHtml(tn, false) + buildTunnelTutorialHtml(tn);
+  bindTunnelHandlers(panel);
+  if(!STATE.tunnelPinging && (Date.now() - STATE.tunnelPingedAt > 30000)){
+    probeTunnelLatency(true);
+  }
+}
+
+function renderPermissions(){
+  const panel = $("#mainPanel");
+  const g = (STATE.data && STATE.data.guard) || {};
+  const rules = g.security_rules || {restrict_workspace:true, hide_secrets:true};
+  panel.innerHTML = secHeader("nav_permissions", "perm_help") +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_mode"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
+    `<div class="row"><div class="row-title">${esc(t("perm_lines"))}</div><div></div></div>` +
+    `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("chkRestrictWs", !!rules.restrict_workspace, "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("chkHideSec", !!rules.hide_secrets, "")}</div></div>`;
+  panel.querySelectorAll("[data-pmode]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/control/mode", {mode:b.dataset.pmode}); await refreshAll(); }); });
+  $("#chkRestrictWs").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {restrict_workspace:e.target.checked}); await refreshAll(); });
+  $("#chkHideSec").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {hide_secrets:e.target.checked}); await refreshAll(); });
+}
+
+function renderTools(){
+  const panel = $("#mainPanel");
+  const tl = (STATE.data && STATE.data.tools) || {settings:{enabled:{}}, pinned:[]};
+  const enabled = (tl.settings && tl.settings.enabled) || {};
+  const pinnedSet = new Set(tl.pinned || []);
+  const builtins = (STATE.extensions && STATE.extensions.builtins) || ((STATE.extensions && STATE.extensions.hub) || []).filter(item => item.kind === "builtin");
+  const enabledCount = builtins.filter(item => item.enabled !== false).length;
+  const catOrder = [["media_docs","cat_media_docs"],["code_search","cat_code_search"],["git_logs","cat_git_logs"],["memory_sys","cat_memory_sys"]];
+  const byCat = {};
+  builtins.forEach(item => {
+    const c = item.category || "memory_sys";
+    if(!byCat[c]) byCat[c] = [];
+    byCat[c].push(item);
+  });
+
+  const builtinGroupsHtml = catOrder.map(([catId, catKey]) => {
+    const list = byCat[catId] || [];
+    if(!list.length) return "";
+    const catOpen = !STATE.collapsedCats[catId];
+    const catOn = list.filter(x => x.enabled !== false).length;
+    const rowsHtml = catOpen ? list.map(item => {
+      const isOn = item.enabled !== false;
+      const isPinned = pinnedSet.has(item.id);
+      const desc = STATE.lang === "en-US" ? (item.description_en || item.description || "") : (item.description || "");
+      return `<div class="row ${isOn?"":"is-off"}">` +
+        `<div style="min-width:0;flex:1"><div class="row-title mono">${esc(item.name)}${isPinned && isOn ? `<span class="badge ok">${esc(t("skills_pin"))}</span>` : ""}</div><div class="row-sub">${esc(desc)}</div></div>` +
+        `<div style="display:flex;gap:10px;align-items:center">` +
+        `<button type="button" class="btn sm ${isPinned?"primary":""}" data-bpin="${esc(item.id)}" data-on="${isPinned?1:0}" ${isOn?"":"disabled"}>${esc(isPinned?t("skills_unpin"):t("skills_pin"))}</button>` +
+        `${switchControl("", isOn, `data-ben="${esc(item.id)}"`)}` +
+        `</div></div>`;
+    }).join("") : "";
+    return `<button type="button" class="cat-group-head" data-catfold="${esc(catId)}">` +
+      `<span>${esc(t(catKey))} · ${catOn}/${list.length}</span>` +
+      `<span class="fold-arrow ${catOpen?"open":""}">${ICONS.chevron}</span></button>` + rowsHtml;
+  }).join("");
+
+  const catMode = tl.catalog_mode || "compact";
+  panel.innerHTML = secHeader("nav_tools") +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("tools_core"))}</div></div>` +
+    ["read","write","edit","bash"].map(name => `<div class="row"><span class="mono">${name}</span>${switchControl("", enabled[name]!==false, `data-ten="${name}" ${name==="read"?"disabled":""}`)}</div>`).join("") +
+    `<div class="row"><span>${esc(t("tools_fold"))}</span><input class="input" id="inpFold" type="number" style="width:110px" value="${esc((tl.settings||{}).log_fold_lines||120)}"></div>` +
+    `<div class="row"><span>${esc(t("tools_timeout"))}</span><input class="input" id="inpTout" type="number" style="width:110px" value="${esc((tl.settings||{}).command_timeout||60)}"></div>` +
+    `<div class="row"><div style="min-width:0;flex:1"><div style="font-weight:600">${esc(t("tools_catalog_mode"))}</div><div class="row-sub">${esc(t("tools_catalog_hint"))}</div></div>` +
+    `<div class="seg" id="segCatalogMode"><button type="button" data-cm="compact" class="${catMode==="compact"?"on":""}">${esc(t("tools_catalog_compact"))}</button><button type="button" data-cm="on_demand" class="${catMode==="on_demand"?"on":""}">${esc(t("tools_catalog_ondemand"))}</button></div></div>` +
+    `<div class="row"><label class="gm-switch-row">${switchControl("chkWorkflow", !!tl.workflow_enabled, "")}<span>${esc(t("tools_workflow"))}</span></label><button type="button" class="btn primary sm" id="btnSaveTools">${esc(t("btn_save"))}</button></div></div>` +
+    `<div class="card"><button type="button" class="fold-head" id="btnFoldBuiltins">` +
+    `<div class="row-title">${esc(t("tools_builtin"))} <span class="badge ${enabledCount===builtins.length?"ok":"warn"}">${esc(t("tools_enabled_count"))} ${enabledCount}/${builtins.length}</span></div>` +
+    `<span class="fold-arrow ${STATE.builtinBoxOpen?"open":""}">${ICONS.chevron}</span></button>` +
+    (STATE.builtinBoxOpen ? (builtinGroupsHtml || "<div class='card-pad row-sub'>-</div>") : "") +
+    `</div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("tools_pinned"))}</div></div>` +
+    ((tl.pinned || []).length ? tl.pinned.map(pid => `<div class="row"><span class="mono">${esc(pid)}</span><button type="button" class="btn sm" data-unpin="${esc(pid)}">${esc(t("skills_unpin"))}</button></div>`).join("") : "<div class='card-pad row-sub'>-</div>") +
+    `</div>`;
+  $("#segCatalogMode").querySelectorAll("button").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      await postApi("/api/tools", {catalog_mode: b.dataset.cm});
+      showToast(t("saved"));
+      await refreshAll();
+    });
+  });
+  $("#btnSaveTools").onclick = () => runAction($("#btnSaveTools"), async () => {
+    const en = {read:true};
+    panel.querySelectorAll("[data-ten]").forEach(el => { en[el.dataset.ten] = el.checked; });
+    await postApi("/api/tools", {enabled:en, log_fold_lines:Number($("#inpFold").value), command_timeout:Number($("#inpTout").value), workflow_enabled:$("#chkWorkflow").checked});
+    showToast(t("saved")); await refreshAll();
+  });
+  $("#btnFoldBuiltins").onclick = () => {
+    STATE.builtinBoxOpen = !STATE.builtinBoxOpen;
+    try{ localStorage.setItem("gm_builtin_open", STATE.builtinBoxOpen ? "1" : "0"); }catch(_e){}
+    renderTools();
+  };
+  panel.querySelectorAll("[data-catfold]").forEach(b => {
+    b.onclick = () => { STATE.collapsedCats[b.dataset.catfold] = !STATE.collapsedCats[b.dataset.catfold]; renderTools(); };
+  });
+  panel.querySelectorAll("[data-ben]").forEach(el => {
+    el.onchange = () => runAction(null, async () => {
+      await postApi("/api/tools", {builtin_id:el.dataset.ben, enabled:el.checked});
+      await Promise.all([loadExtensions(), refreshAll()]);
+    });
+  });
+  panel.querySelectorAll("[data-bpin]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.bpin, pinned:b.dataset.on!=="1"}); await Promise.all([loadExtensions(), refreshAll()]); }); });
+  panel.querySelectorAll("[data-unpin]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.unpin, pinned:false}); await Promise.all([loadExtensions(), refreshAll()]); }); });
+}
+
+function renderSkills(){
+  const panel = $("#mainPanel");
+  const allSkills = (STATE.extensions && STATE.extensions.skills) || [];
+  const pinned = new Set(((STATE.data && STATE.data.tools && STATE.data.tools.pinned) || []));
+  const agentCounts = new Map();
+  allSkills.forEach(s => {
+    const tags = (s.agents && s.agents.length) ? s.agents : [s.source || "custom"];
+    tags.forEach(a => agentCounts.set(a, (agentCounts.get(a) || 0) + 1));
+  });
+  const q = (STATE.skillQuery || "").trim().toLowerCase();
+  const filtered = allSkills.filter(s => {
+    const tags = (s.agents && s.agents.length) ? s.agents : [s.source || "custom"];
+    if(STATE.skillAgent !== "all" && !tags.includes(STATE.skillAgent)) return false;
+    if(!q) return true;
+    return [s.name, s.title, s.description, s.source, s.linked_from, ...(tags)].join(" ").toLowerCase().includes(q);
+  });
+
+  const groupsMap = new Map();
+  filtered.forEach(s => {
+    let key = "general";
+    if(STATE.skillGroupBy === "source"){
+      key = s.custom ? t("skills_general_group") : (s.linked_from ? s.linked_from.split("/").slice(-3).join("/") : (s.source || "custom"));
+    } else if(STATE.skillGroupBy === "alpha"){
+      key = (s.name || "#").charAt(0).toUpperCase();
+    } else {
+      key = (s.group && s.group !== "general") ? s.group : t("skills_general_group");
+    }
+    if(!groupsMap.has(key)) groupsMap.set(key, []);
+    groupsMap.get(key).push(s);
+  });
+  const groupKeys = Array.from(groupsMap.keys()).sort((a, b) => {
+    const gen = t("skills_general_group");
+    if(a === gen && b !== gen) return 1;
+    if(b === gen && a !== gen) return -1;
+    if(STATE.skillGroupBy === "series"){
+      const diff = groupsMap.get(b).length - groupsMap.get(a).length;
+      if(diff !== 0) return diff;
+    }
+    return a.localeCompare(b);
+  });
+
+  const skillRowHtml = s => {
+    const pid = "skill:" + s.name;
+    const tags = (s.agents && s.agents.length) ? s.agents : [s.source || "custom"];
+    return `<div class="tag-bar">` +
+      `<div class="tag-bar-main">` +
+      `<div class="icon-box">${ICONS.file}</div>` +
+      `<div class="tag-bar-body">` +
+      `<div class="tag-bar-head"><span class="tag-bar-name">${esc(s.title || s.name)}</span>${s.title && s.title !== s.name ? `<span class="badge mono">${esc(s.name)}</span>` : ""}${tags.map(a => `<span class="pill-mini">${esc(a)}</span>`).join("")}</div>` +
+      (s.description ? `<div class="tag-bar-desc">${esc(s.description)}</div>` : "") +
+      `<div class="tag-bar-meta">${s.linked_from ? `<span class="mono">${esc(t("skills_linked_from"))} ${esc(s.linked_from)}</span>` : `<span class="mono">${esc(s.source || "custom")}</span>`}</div>` +
+      `</div></div>` +
+      `<div class="tag-bar-actions">` +
+      `<button type="button" class="btn sm" data-skedit="${esc(s.name)}">SKILL.md</button>` +
+      `<button type="button" class="btn sm" data-skpin="${esc(pid)}" data-on="${pinned.has(pid)?1:0}">${esc(pinned.has(pid)?t("skills_unpin"):t("skills_pin"))}</button>` +
+      (s.custom ? `<button type="button" class="btn danger sm" data-skdel="${esc(s.name)}">${esc(t("btn_delete"))}</button>` : "") +
+      switchControl("", !!s.enabled, `data-sken="${esc(s.name)}"`) +
+      `</div></div>`;
+  };
+
+  const groupsHtml = groupKeys.map(gk => {
+    const items = groupsMap.get(gk).slice().sort((a, b) => a.name.localeCompare(b.name));
+    const isCollapsed = !!STATE.collapsedSkillGroups[gk];
+    const allEnabled = items.every(i => !!i.enabled);
+    const namesAttr = esc(JSON.stringify(items.map(i => i.name)));
+    return `<div class="card" style="overflow:hidden">` +
+      `<div class="fold-bar-head" data-skfold="${esc(gk)}">` +
+      `<div style="display:flex;align-items:center;gap:8px;min-width:0">` +
+      `<span class="fold-arrow ${isCollapsed?"":"open"}">${ICONS.chevron}</span>` +
+      `<span style="font-weight:700;font-size:13px">${esc(gk)}</span>` +
+      `<span class="badge">${items.length}</span>` +
+      `</div>` +
+      `<div style="display:flex;gap:6px;flex-shrink:0" onclick="event.stopPropagation()">` +
+      `<button type="button" class="btn sm" data-skbatch="${namesAttr}" data-next="${allEnabled?"0":"1"}">${esc(allEnabled?t("skills_batch_off"):t("skills_batch_on"))}</button>` +
+      `</div></div>` +
+      (isCollapsed ? "" : items.map(skillRowHtml).join("")) +
+      `</div>`;
+  }).join("");
+
+  function skillHelpHtml(){
+    return `<div style="font-weight:700;font-size:13px">${esc(t("skills_help_title"))}</div>` +
+      `<div class="help-guide-list">` +
+      `<div class="help-guide-item"><strong>${esc(t("skills_help_1_t"))}</strong>${esc(t("skills_help_1_d"))}</div>` +
+      `<div class="help-guide-item"><strong>${esc(t("skills_help_2_t"))}</strong>${esc(t("skills_help_2_d"))}</div>` +
+      `<div class="help-guide-item"><strong>${esc(t("skills_help_3_t"))}</strong>${esc(t("skills_help_3_d"))}</div>` +
+      `</div>`;
+  }
+
+  function openAddSkillModal(){
+    let skTab = "new";
+    const skDraft = {name:"", desc:"", body:"", folder:"", ghUrl:"", ghSub:""};
+    const snapSkill = () => {
+      const b = $("#modalBody");
+      if(!b) return;
+      if(b.querySelector("#skName")) skDraft.name = b.querySelector("#skName").value;
+      if(b.querySelector("#skDesc")) skDraft.desc = b.querySelector("#skDesc").value;
+      if(b.querySelector("#skBody")) skDraft.body = b.querySelector("#skBody").value;
+      if(b.querySelector("#skImpDir")) skDraft.folder = b.querySelector("#skImpDir").value;
+      if(b.querySelector("#skGhUrl")) skDraft.ghUrl = b.querySelector("#skGhUrl").value;
+      if(b.querySelector("#skGhSub")) skDraft.ghSub = b.querySelector("#skGhSub").value;
+    };
+    const renderSkBody = () => {
+      const body = $("#modalBody");
+      const foot = $("#modalFoot");
+      if(!body || !foot) return;
+      const tabsHtml = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">` +
+        `<div class="seg" id="skModeSeg">` +
+        `<button type="button" data-m="new" class="${skTab==="new"?"on":""}">${esc(t("skills_tab_new"))}</button>` +
+        `<button type="button" data-m="folder" class="${skTab==="folder"?"on":""}">${esc(t("skills_tab_folder"))}</button>` +
+        `<button type="button" data-m="github" class="${skTab==="github"?"on":""}">${esc(t("skills_tab_github"))}</button>` +
+        `</div></div>`;
+      if(skTab === "folder"){
+        body.innerHTML = tabsHtml + `<div class="form-stack">` +
+          `<div><label class="field-lbl">${esc(t("skills_folder_lbl"))}</label>` +
+          `<div style="display:flex;gap:8px"><input class="input mono" id="skImpDir" value="${esc(skDraft.folder)}" placeholder="${esc(t("skills_folder_ph"))}"><button type="button" class="btn sm" id="btnPickSkDir">${ICONS.folder}<span>${esc(t("skills_folder_pick"))}</span></button></div>` +
+          `<div class="field-hint">${esc(t("skills_folder_hint"))}</div></div>` +
+          `</div>`;
+      } else if(skTab === "github"){
+        body.innerHTML = tabsHtml + `<div class="form-stack">` +
+          `<div><label class="field-lbl">${esc(t("skills_gh_lbl"))}</label><input class="input mono" id="skGhUrl" value="${esc(skDraft.ghUrl)}" placeholder="${esc(t("skills_gh_ph"))}"></div>` +
+          `<div><label class="field-lbl">${esc(t("skills_gh_sub_lbl"))}</label><input class="input mono" id="skGhSub" value="${esc(skDraft.ghSub)}" placeholder="${esc(t("skills_gh_sub_ph"))}"><div class="field-hint">${esc(t("skills_gh_hint"))}</div></div>` +
+          `</div>`;
+      } else {
+        body.innerHTML = tabsHtml + `<div class="form-stack">` +
+          `<div><label class="field-lbl">${esc(t("skills_name_lbl"))}</label><input class="input" id="skName" value="${esc(skDraft.name)}" placeholder="my-skill"></div>` +
+          `<div><label class="field-lbl">${esc(t("skills_desc_lbl"))}</label><input class="input" id="skDesc" value="${esc(skDraft.desc)}" placeholder="${esc(t("skills_desc_lbl"))}"></div>` +
+          `<div><label class="field-lbl">${esc(t("skills_body_lbl"))}</label><textarea class="mono" id="skBody" rows="8" placeholder="# Instructions">${esc(skDraft.body)}</textarea></div>` +
+          `</div>`;
+      }
+      foot.innerHTML = "";
+      foot.style.justifyContent = "flex-end";
+      const cBtn = document.createElement("button");
+      cBtn.type = "button"; cBtn.className = "btn"; cBtn.textContent = t("btn_cancel"); cBtn.onclick = closeModal;
+      const sBtn = document.createElement("button");
+      sBtn.type = "button"; sBtn.className = "btn primary";
+      sBtn.textContent = skTab === "new" ? t("btn_save") : t("skills_import_btn");
+      sBtn.onclick = () => runAction(sBtn, async () => {
+        snapSkill();
+        let msg = t("saved");
+        if(skTab === "folder"){
+          const res = await postApi("/api/skills", {action:"import_folder", path:skDraft.folder});
+          const cnt = ((res.result && res.result.imported) || []).length;
+          msg = `${t("skills_import_btn")} (${cnt})`;
+        } else if(skTab === "github"){
+          const res = await postApi("/api/skills", {action:"import_github", url:skDraft.ghUrl, subpath:skDraft.ghSub});
+          const cnt = ((res.result && res.result.imported) || []).length;
+          msg = `${t("skills_import_btn")} (${cnt})`;
+        } else {
+          await postApi("/api/skills", {action:"save", name:skDraft.name, description:skDraft.desc, content:skDraft.body});
+        }
+        closeModal();
+        await loadExtensions();
+        renderSkills();
+        showToast(msg);
+      });
+      foot.appendChild(cBtn);
+      foot.appendChild(sBtn);
+
+      body.querySelectorAll("#skModeSeg button").forEach(b => {
+        b.onclick = () => { snapSkill(); skTab = b.dataset.m; renderSkBody(); };
+      });
+      const pickBtn = body.querySelector("#btnPickSkDir");
+      if(pickBtn) pickBtn.onclick = () => pickPath("folder", "skill_import_dir");
+    };
+    openModal(t("skills_add_btn"), "", []);
+    setModalHelp(skillHelpHtml());
+    renderSkBody();
+  }
+
+  panel.innerHTML = `<div class="sec-head"><h1 class="sec-title">${esc(t("nav_skills"))}<button type="button" class="help-dot" id="btnSkillsHelp" title="${esc(t("skills_help_title"))}">?</button></h1></div>` +
+    `<div class="toolbar-bar">` +
+    `<div class="toolbar-group">` +
+    `<input class="input search-input" id="skillSearchInp" value="${esc(STATE.skillQuery)}" placeholder="${esc(t("skills_filter_ph"))} (${allSkills.length})">` +
+    `<select class="input select-compact" id="skillAgentSel"><option value="all">${esc(t("skills_all_agents"))}</option>${Array.from(agentCounts.keys()).sort().map(a => `<option value="${esc(a)}" ${STATE.skillAgent===a?"selected":""}>${esc(a)} (${agentCounts.get(a)})</option>`).join("")}</select>` +
+    `</div>` +
+    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+    `<div class="seg" id="skillGroupSeg">` +
+    `<button type="button" data-g="series" class="${STATE.skillGroupBy==="series"?"on":""}">${esc(t("skills_group_series"))}</button>` +
+    `<button type="button" data-g="source" class="${STATE.skillGroupBy==="source"?"on":""}">${esc(t("skills_group_source"))}</button>` +
+    `<button type="button" data-g="alpha" class="${STATE.skillGroupBy==="alpha"?"on":""}">${esc(t("skills_group_alpha"))}</button>` +
+    `</div>` +
+    `<button type="button" class="btn sm" id="btnRescanSkills">${esc(t("skills_rescan"))}</button>` +
+    `<button type="button" class="btn primary sm" id="btnNewSkill">+ ${esc(t("skills_add_btn"))}</button>` +
+    `</div></div>` +
+    (groupsHtml || `<div class="card card-pad row-sub">${esc(t("skills_empty"))}</div>`);
+
+  $("#btnSkillsHelp").onclick = () => openModal(t("skills_help_title"), skillHelpHtml());
+  $("#skillSearchInp").oninput = e => {
+    STATE.skillQuery = e.target.value;
+    const pos = e.target.selectionStart || STATE.skillQuery.length;
+    renderSkills();
+    const el = $("#skillSearchInp");
+    if(el){ el.focus(); try{ el.setSelectionRange(pos, pos); }catch(_e){} }
+  };
+  $("#skillAgentSel").onchange = e => { STATE.skillAgent = e.target.value; renderSkills(); };
+  $("#skillGroupSeg").querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      STATE.skillGroupBy = b.dataset.g;
+      try{ localStorage.setItem("gm_skill_groupby", STATE.skillGroupBy); }catch(_e){}
+      renderSkills();
+    };
+  });
+  $("#btnRescanSkills").onclick = () => runAction($("#btnRescanSkills"), async () => { await loadExtensions(); renderSkills(); showToast(t("saved")); });
+  $("#btnNewSkill").onclick = openAddSkillModal;
+  panel.querySelectorAll("[data-skfold]").forEach(el => {
+    el.onclick = () => { STATE.collapsedSkillGroups[el.dataset.skfold] = !STATE.collapsedSkillGroups[el.dataset.skfold]; renderSkills(); };
+  });
+  panel.querySelectorAll("[data-skbatch]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const names = JSON.parse(b.dataset.skbatch || "[]");
+      await postApi("/api/skills", {action:"batch_toggle", names, enabled: b.dataset.next === "1"});
+      await loadExtensions(); renderSkills();
+    });
+  });
+  panel.querySelectorAll("[data-skedit]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const res = await postApi("/api/skills", {action:"read", name:b.dataset.skedit});
+      const skill = res.result || {};
+      openModal(skill.name || "SKILL.md", `<textarea class="mono" id="skEditBody" rows="12">${esc(skill.content||"")}</textarea>`, [
+        {label: t("btn_cancel"), cls:"btn", onClick: closeModal},
+        {label: t("btn_save"), cls:"btn primary", onClick: async () => { await postApi("/api/skills", {action:"save", name:skill.name, description:skill.description||"", content:$("#skEditBody").value}); closeModal(); await loadExtensions(); renderSkills(); }},
+      ]);
+    });
+  });
+  panel.querySelectorAll("[data-sken]").forEach(el => { el.onchange = () => runAction(null, async () => { await postApi("/api/skills", {action:"toggle", name:el.dataset.sken, enabled:el.checked}); await loadExtensions(); }); });
+  panel.querySelectorAll("[data-skpin]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.skpin, pinned:b.dataset.on!=="1"}); await refreshAll(); renderSkills(); }); });
+  panel.querySelectorAll("[data-skdel]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/skills", {action:"delete", name:b.dataset.skdel}); await loadExtensions(); renderSkills(); }); });
+}
+
+function mcpHelpHtml(){
+  return `<div style="font-weight:700;font-size:13px">${esc(t("mcps_help_title"))}</div>` +
+    `<div class="help-guide-list">` +
+    `<div class="help-guide-item"><strong>${esc(t("mcps_help_1_t"))}</strong>${esc(t("mcps_help_1_d"))}</div>` +
+    `<div class="help-guide-item"><strong>${esc(t("mcps_help_2_t"))}</strong>${esc(t("mcps_help_2_d"))}</div>` +
+    `<div class="help-guide-item"><strong>${esc(t("mcps_help_3_t"))}</strong>${esc(t("mcps_help_3_d"))}</div>` +
+    `</div>`;
+}
+
+function openMcpModal(editData){
+  const isEdit = !!(editData && editData.name);
+  let mode = "form";
+  let tr = isEdit ? (editData.transport_label || editData.transport || "stdio") : "stdio";
+  let kvRows = [];
+  if(isEdit){
+    const keys = tr === "stdio" ? (editData.env_keys || []) : (editData.header_keys || []);
+    kvRows = keys.map(k => ({k: k, v: "__KEEP__", saved: true}));
+  }
+  let showCustomOAuth = isEdit && !!(editData.oauth_client_id || editData.has_oauth_secret);
+  let oauthLoggedIn = isEdit && !!editData.oauth_logged_in;
+  const draft = {
+    name: isEdit ? editData.name : "",
+    note: isEdit ? (editData.note || "") : "",
+    target: isEdit ? (tr === "stdio" ? (editData.command_line || editData.command || "") : (editData.url || "")) : "",
+    timeout: isEdit && editData.startup_timeout ? String(editData.startup_timeout) : "",
+    oauthCid: isEdit ? (editData.oauth_client_id || "") : "",
+    oauthCsec: (isEdit && editData.has_oauth_secret) ? "__KEEP__" : "",
+    jsonText: isEdit ? JSON.stringify({mcpServers: {[editData.name]: tr === "stdio" ? {command: editData.command || "", args: editData.args || []} : {type: tr, url: editData.url || ""}}}, null, 2) : "",
+  };
+
+  const snapshotInputs = () => {
+    const body = $("#modalBody");
+    if(!body) return;
+    const jEl = body.querySelector("#mcpJsonInp");
+    if(jEl) draft.jsonText = jEl.value;
+    const nEl = body.querySelector("#mcpMName");
+    if(nEl) draft.name = nEl.value;
+    const noteEl = body.querySelector("#mcpMNote");
+    if(noteEl) draft.note = noteEl.value;
+    const tgtEl = body.querySelector("#mcpMTarget");
+    if(tgtEl) draft.target = tgtEl.value;
+    const tEl = body.querySelector("#mcpMTimeout");
+    if(tEl) draft.timeout = tEl.value;
+    const cidEl = body.querySelector("#mcpOAuthCid");
+    if(cidEl) draft.oauthCid = cidEl.value;
+    const csecEl = body.querySelector("#mcpOAuthCsec");
+    if(csecEl) draft.oauthCsec = csecEl.value;
+    kvRows = kvRows.map((oldRow, idx) => {
+      const kEl = body.querySelector(`[data-kvk="${idx}"]`);
+      const vEl = body.querySelector(`[data-kvv="${idx}"]`);
+      if(!kEl) return oldRow;
+      const typedV = vEl ? vEl.value : "";
+      return {
+        k: kEl.value,
+        v: (oldRow.saved && !typedV) ? "__KEEP__" : typedV,
+        saved: oldRow.saved && !typedV,
+      };
+    });
+  };
+
+  const buildPayload = () => {
+    snapshotInputs();
+    const kvObj = {};
+    kvRows.forEach(r => {
+      const k = (r.k || "").trim();
+      if(k) kvObj[k] = r.v || "";
+    });
+    const tgt = (draft.target || "").trim();
+    const tout = (draft.timeout || "").trim();
+    const payload = {
+      name: (draft.name || "").trim(),
+      note: (draft.note || "").trim(),
+      transport: tr === "stdio" ? "stdio" : "http",
+      transport_label: tr,
+      enabled: isEdit ? !!editData.enabled : true,
+    };
+    if(tout) payload.startup_timeout = Number(tout);
+    if(tr === "stdio"){
+      payload.command = tgt;
+      payload.env = kvObj;
+    } else {
+      payload.url = tgt;
+      payload.headers = kvObj;
+      if(draft.oauthCid.trim()) payload.oauth_client_id = draft.oauthCid.trim();
+      if(draft.oauthCsec.trim()) payload.oauth_client_secret = draft.oauthCsec.trim();
+    }
+    return payload;
+  };
+
+  const renderModalBody = () => {
+    const body = $("#modalBody");
+    const foot = $("#modalFoot");
+    if(!body || !foot) return;
+    const sourcesText = isEdit && editData.sources && editData.sources.length ? editData.sources.join(", ") : "GeminiMate";
+    const headerRow = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px">` +
+      `<span class="row-sub">${esc(mode==="form" ? t("mcps_sources_found") + ": " + sourcesText : t("mcps_json_hint"))}</span>` +
+      `<div class="seg" id="mcpModeSeg"><button type="button" data-m="form" class="${mode==="form"?"on":""}">${esc(t("mcps_mode_form"))}</button><button type="button" data-m="json" class="${mode==="json"?"on":""}">${esc(t("mcps_mode_json"))}</button></div>` +
+      `</div>`;
+
+    if(mode === "json"){
+      body.innerHTML = headerRow +
+        `<div class="form-stack"><textarea class="mono" id="mcpJsonInp" rows="11" placeholder='{"mcpServers": {"github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}}'>${esc(draft.jsonText)}</textarea></div>`;
+    } else {
+      const targetLbl = tr === "stdio" ? t("mcps_command") : "URL";
+      const targetPh = tr === "stdio" ? "npx -y @modelcontextprotocol/server-github" : "mcp.example.com/mcp";
+      const targetHint = tr === "stdio" ? t("mcps_command_hint") : t("mcps_url_hint");
+      const kvLbl = tr === "stdio" ? t("mcps_env") : t("mcps_headers");
+      const oauthSection = tr === "stdio" ? "" : (
+        `<div class="form-2col-lbl">${esc(t("mcps_oauth_lbl"))}</div>` +
+        `<div class="form-2col-ctrl">` +
+        `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+        (oauthLoggedIn
+          ? `<span class="badge ok">● ${esc(t("mcps_oauth_ok"))}</span><button type="button" class="btn sm" id="btnMcpOAuthStart">${esc(t("mcps_oauth_relogin"))}</button><button type="button" class="btn sm" id="btnMcpOAuthLogout">${esc(t("mcps_oauth_logout"))}</button>`
+          : `<button type="button" class="btn sm" id="btnMcpOAuthStart">${esc(t("mcps_oauth_btn"))}</button>`) +
+        `<button type="button" class="btn sm" id="btnToggleCustomOAuth">${esc(t("mcps_oauth_custom"))} ${showCustomOAuth?"▾":"▸"}</button>` +
+        `</div>` +
+        `<div class="field-hint">${esc(t("mcps_oauth_hint"))}</div>` +
+        (showCustomOAuth
+          ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><input class="input mono" id="mcpOAuthCid" value="${esc(draft.oauthCid)}" placeholder="${esc(t("mcps_oauth_cid"))}"><input class="input mono" id="mcpOAuthCsec" type="password" value="${draft.oauthCsec==="__KEEP__"?"":esc(draft.oauthCsec)}" placeholder="${esc(draft.oauthCsec==="__KEEP__"?t("mcps_keep_ph"):t("mcps_oauth_csec"))}"></div>`
+          : "") +
+        `</div>`
+      );
+
+      body.innerHTML = headerRow + `<div class="form-2col">` +
+        `<div class="form-2col-lbl">${esc(t("mcps_name"))}</div>` +
+        `<div class="form-2col-ctrl"><input class="input" id="mcpMName" value="${esc(draft.name)}" ${isEdit?"readonly":""} placeholder="github"><div class="field-hint">${esc(t("mcps_name_hint"))}</div></div>` +
+
+        `<div class="form-2col-lbl">${esc(t("mcps_note"))}</div>` +
+        `<div class="form-2col-ctrl"><input class="input" id="mcpMNote" value="${esc(draft.note)}" placeholder="${esc(t("mcps_note_hint"))}"></div>` +
+
+        `<div class="form-2col-lbl">${esc(t("mcps_transport"))}</div>` +
+        `<div class="form-2col-ctrl"><div class="seg" id="mcpTrSeg" style="width:fit-content">` +
+        `<button type="button" data-tr="stdio" class="${tr==="stdio"?"on":""}">${esc(t("mcps_tr_cmd"))}</button>` +
+        `<button type="button" data-tr="http" class="${tr==="http"?"on":""}">HTTP</button>` +
+        `<button type="button" data-tr="sse" class="${tr==="sse"?"on":""}">SSE</button>` +
+        `</div></div>` +
+
+        `<div class="form-2col-lbl">${esc(targetLbl)}</div>` +
+        `<div class="form-2col-ctrl"><input class="input mono" id="mcpMTarget" value="${esc(draft.target)}" placeholder="${esc(targetPh)}"><div class="field-hint">${esc(targetHint)}</div></div>` +
+
+        `<div class="form-2col-lbl">${esc(kvLbl)}</div>` +
+        `<div class="form-2col-ctrl">` +
+        `<div style="display:flex;flex-direction:column;gap:6px">` +
+        kvRows.map((r, idx) => `<div class="kv-row"><input class="input mono" data-kvk="${idx}" value="${esc(r.k)}" placeholder="${tr==="stdio"?"API_KEY":"Authorization"}"><input class="input mono" data-kvv="${idx}" value="${r.saved?"":esc(r.v)}" placeholder="${esc(r.saved?t("mcps_keep_ph"):"value")}"><button type="button" class="btn sm" data-kvdel="${idx}">✕</button></div>`).join("") +
+        `<div><button type="button" class="btn sm" id="btnAddKvRow">${esc(t("mcps_kv_add"))}</button></div>` +
+        `</div></div>` +
+
+        oauthSection +
+
+        `<div class="form-2col-lbl">${esc(t("mcps_timeout"))}</div>` +
+        `<div class="form-2col-ctrl"><input class="input" id="mcpMTimeout" type="number" min="1" max="300" value="${esc(draft.timeout)}" placeholder="15" style="max-width:140px"><div class="field-hint">${esc(t("mcps_timeout_hint"))}</div></div>` +
+        `</div>`;
+    }
+
+    foot.innerHTML = "";
+    foot.style.justifyContent = isEdit ? "space-between" : "flex-end";
+    if(isEdit){
+      const leftGrp = document.createElement("div");
+      leftGrp.style.display = "flex"; leftGrp.style.gap = "8px";
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button"; rmBtn.className = "btn danger sm"; rmBtn.textContent = t("mcps_remove");
+      rmBtn.onclick = () => runAction(rmBtn, async () => {
+        await postApi("/api/mcps", {action:"delete", name:editData.name});
+        closeModal();
+        await loadExtensions();
+        renderMcps();
+      });
+      const cpBtn = document.createElement("button");
+      cpBtn.type = "button"; cpBtn.className = "btn sm"; cpBtn.textContent = t("mcps_copy_cfg");
+      cpBtn.onclick = () => copyText(draft.jsonText || "{}");
+      leftGrp.appendChild(rmBtn);
+      leftGrp.appendChild(cpBtn);
+      foot.appendChild(leftGrp);
+    }
+
+    const rightGrp = document.createElement("div");
+    rightGrp.style.display = "flex"; rightGrp.style.gap = "8px";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button"; cancelBtn.className = "btn"; cancelBtn.textContent = t("btn_cancel"); cancelBtn.onclick = closeModal;
+    const submitBtn = document.createElement("button");
+    submitBtn.type = "button"; submitBtn.className = "btn primary"; submitBtn.textContent = mode === "json" ? t("mcps_import") : t("btn_save");
+    submitBtn.onclick = () => runAction(submitBtn, async () => {
+      if(mode === "json"){
+        await postApi("/api/mcps", {action:"import_json", json_text:$("#mcpJsonInp").value, auto_refresh:true});
+      } else {
+        const payload = buildPayload();
+        await postApi("/api/mcps", {action:"upsert", server:payload, auto_refresh:true});
+      }
+      closeModal();
+      await loadExtensions();
+      renderMcps();
+      showToast(t("saved"));
+    });
+    rightGrp.appendChild(cancelBtn);
+    rightGrp.appendChild(submitBtn);
+    foot.appendChild(rightGrp);
+
+    body.querySelectorAll("#mcpModeSeg button").forEach(b => {
+      b.onclick = () => { snapshotInputs(); mode = b.dataset.m; renderModalBody(); };
+    });
+    if(mode === "form"){
+      body.querySelectorAll("#mcpTrSeg button").forEach(b => {
+        b.onclick = () => { snapshotInputs(); tr = b.dataset.tr; renderModalBody(); };
+      });
+      const addKvBtn = body.querySelector("#btnAddKvRow");
+      if(addKvBtn) addKvBtn.onclick = () => { snapshotInputs(); kvRows.push({k:"", v:"", saved:false}); renderModalBody(); };
+      body.querySelectorAll("[data-kvdel]").forEach(b => {
+        b.onclick = () => { snapshotInputs(); kvRows.splice(Number(b.dataset.kvdel), 1); renderModalBody(); };
+      });
+      const toggleCustomBtn = body.querySelector("#btnToggleCustomOAuth");
+      if(toggleCustomBtn) toggleCustomBtn.onclick = () => { snapshotInputs(); showCustomOAuth = !showCustomOAuth; renderModalBody(); };
+      const oauthBtn = body.querySelector("#btnMcpOAuthStart");
+      if(oauthBtn) oauthBtn.onclick = () => runAction(oauthBtn, async () => {
+        const payload = buildPayload();
+        const res = await postApi("/api/mcps", {action:"oauth_start", name:payload.name, server:payload});
+        const authUrl = res.item && res.item.authorize_url;
+        if(!authUrl) throw new Error("未返回授权链接");
+        openExternalUrl(authUrl);
+        showToast(t("mcps_oauth_wait"));
+        stopOAuthPoll();
+        let tries = 0;
+        oauthPollTimer = setInterval(async () => {
+          tries += 1;
+          if(tries > 60 || !$("#gmModal").classList.contains("open")){ stopOAuthPoll(); return; }
+          try{
+            await loadExtensions();
+            const found = ((STATE.extensions && STATE.extensions.mcps) || []).find(m => m.name === payload.name);
+            if(found && found.oauth_logged_in){
+              stopOAuthPoll();
+              oauthLoggedIn = true;
+              renderModalBody();
+              renderMcps();
+              showToast(t("mcps_oauth_done"));
+            }
+          }catch(_e){}
+        }, 1500);
+      });
+      const logoutBtn = body.querySelector("#btnMcpOAuthLogout");
+      if(logoutBtn) logoutBtn.onclick = () => runAction(logoutBtn, async () => {
+        await postApi("/api/mcps", {action:"oauth_logout", name:draft.name});
+        oauthLoggedIn = false;
+        await loadExtensions();
+        renderModalBody();
+        renderMcps();
+        showToast(t("saved"));
+      });
+    }
+  };
+  openModal(isEdit ? editData.name : t("mcps_modal_title"), "", []);
+  setModalHelp(mcpHelpHtml());
+  renderModalBody();
+}
+
+function openAddMcpModal(){ openMcpModal(null); }
+
+function renderMcps(){
+  const panel = $("#mainPanel");
+  const allMcps = (STATE.extensions && STATE.extensions.mcps) || [];
+  const pinned = new Set(((STATE.data && STATE.data.tools && STATE.data.tools.pinned) || []));
+  const q = (STATE.mcpQuery || "").trim().toLowerCase();
+  const list = allMcps.filter(m => {
+    if(!q) return true;
+    return [m.name, m.note, m.display_target, m.transport_label, ...(m.sources || [])].join(" ").toLowerCase().includes(q);
+  }).sort((a, b) => STATE.mcpSortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name));
+
+  const activeList = list.filter(m => !!m.enabled);
+  const disabledList = list.filter(m => !m.enabled);
+  const closedExpanded = STATE.mcpClosedOpen || activeList.length === 0;
+
+  const mcpRowHtml = m => {
+    const tools = m.tools || [];
+    const expanded = !!STATE.expandedMcpTools[m.name];
+    const statusCls = !m.enabled ? "" : (m.healthy ? "ok" : (m.last_error ? "bad" : "warn"));
+    const targetText = m.display_target || m.url || m.command || "";
+    const iconSvg = m.transport === "http" ? ICONS.globe : ICONS.bolt;
+    const sources = (m.sources && m.sources.length) ? m.sources : [];
+    const toolsDrawer = expanded && tools.length ? `<div class="tool-drawer">${tools.map(tl => {
+      const pid = "mcp:" + m.name + ":" + tl.name;
+      return `<div class="tool-drawer-row"><div style="min-width:0"><span class="mono" style="font-weight:650">${esc(tl.name)}</span>${tl.description ? ` <span class="row-sub">— ${esc(tl.description)}</span>` : ""}</div><button type="button" class="btn sm" data-mpin="${esc(pid)}" data-on="${pinned.has(pid)?1:0}">${esc(pinned.has(pid)?t("skills_unpin"):t("skills_pin"))}</button></div>`;
+    }).join("")}</div>` : "";
+
+    return `<div class="tag-bar">` +
+      `<div class="tag-bar-main">` +
+      `<div class="icon-box">${iconSvg}</div>` +
+      `<div class="tag-bar-body">` +
+      `<div class="tag-bar-head">` +
+      `<span class="tag-bar-name">${esc(m.name)}</span>` +
+      `<span class="badge">${esc((m.transport_label || m.transport || "stdio").toUpperCase())}</span>` +
+      (m.oauth_logged_in ? `<span class="badge ok">● ${esc(t("mcps_oauth_ok"))}</span>` : "") +
+      sources.map(src => `<span class="pill-mini">${esc(src)}</span>`).join("") +
+      `<button type="button" class="tool-btn-link" data-mexpand="${esc(m.name)}"><span class="status-dot ${statusCls}"></span><span>${tools.length} ${esc(t("mcps_tools_unit"))}</span>${tools.length ? (expanded?" ▴":" ▾") : ""}</button>` +
+      `</div>` +
+      (targetText ? `<div class="tag-bar-meta mono">${esc(targetText)}</div>` : "") +
+      (m.note ? `<div class="tag-bar-desc">${esc(m.note)}</div>` : "") +
+      (m.last_error ? `<div class="tag-bar-meta" style="color:var(--bad)">${esc(m.last_error)}</div>` : "") +
+      toolsDrawer +
+      `</div></div>` +
+      `<div class="tag-bar-actions">` +
+      `<button type="button" class="btn sm" data-medit="${esc(m.name)}">${esc(t("mcps_edit"))}</button>` +
+      (m.enabled ? `<button type="button" class="btn sm" data-mref="${esc(m.name)}">${esc(t("mcps_refresh"))}</button>` : "") +
+      switchControl("", !!m.enabled, `data-men="${esc(m.name)}"`) +
+      `</div></div>`;
+  };
+
+  panel.innerHTML = `<div class="sec-head"><h1 class="sec-title">${esc(t("nav_mcps"))}<button type="button" class="help-dot" id="btnMcpsHelp" title="${esc(t("mcps_help_title"))}">?</button></h1></div>` +
+    `<div class="toolbar-bar">` +
+    `<div class="toolbar-group">` +
+    `<input class="input search-input" id="mcpSearchInp" value="${esc(STATE.mcpQuery)}" placeholder="${esc(t("mcps_search_ph"))} (${allMcps.length})">` +
+    `</div>` +
+    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+    `<div class="seg" id="mcpSortSeg">` +
+    `<button type="button" data-s="asc" class="${STATE.mcpSortAsc?"on":""}">A→Z</button>` +
+    `<button type="button" data-s="desc" class="${!STATE.mcpSortAsc?"on":""}">Z→A</button>` +
+    `</div>` +
+    `<button type="button" class="btn sm" id="btnRescanMcps">${esc(t("mcps_rescan"))}</button>` +
+    `<button type="button" class="btn primary sm" id="btnOpenAddMcp">+ ${esc(t("mcps_add"))}</button>` +
+    `</div></div>` +
+    `<div class="card" style="overflow:hidden">${activeList.length ? activeList.map(mcpRowHtml).join("") : `<div class="card-pad row-sub">${esc(t("mcps_empty_active"))}</div>`}</div>` +
+    (disabledList.length ? `<div class="card" style="overflow:hidden">` +
+      `<button type="button" class="fold-bar-head" id="btnFoldClosedMcps"><span style="font-size:12.5px;font-weight:700;color:var(--ink-secondary)">${esc(t("mcps_disabled_sec"))} <span class="badge">${disabledList.length}</span></span><span class="fold-arrow ${closedExpanded?"open":""}">${ICONS.chevron}</span></button>` +
+      (closedExpanded ? disabledList.map(mcpRowHtml).join("") : "") +
+      `</div>` : "");
+
+  $("#btnMcpsHelp").onclick = () => openModal(t("mcps_help_title"), mcpHelpHtml());
+  $("#mcpSearchInp").oninput = e => {
+    STATE.mcpQuery = e.target.value;
+    const pos = e.target.selectionStart || STATE.mcpQuery.length;
+    renderMcps();
+    const el = $("#mcpSearchInp");
+    if(el){ el.focus(); try{ el.setSelectionRange(pos, pos); }catch(_e){} }
+  };
+  $("#mcpSortSeg").querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      STATE.mcpSortAsc = b.dataset.s === "asc";
+      try{ localStorage.setItem("gm_mcp_sort", STATE.mcpSortAsc ? "asc" : "desc"); }catch(_e){}
+      renderMcps();
+    };
+  });
+  $("#btnRescanMcps").onclick = () => runAction($("#btnRescanMcps"), async () => { await postApi("/api/mcps", {action:"rescan"}); await loadExtensions(); renderMcps(); showToast(t("saved")); });
+  $("#btnOpenAddMcp").onclick = openAddMcpModal;
+  const foldClosedBtn = $("#btnFoldClosedMcps");
+  if(foldClosedBtn) foldClosedBtn.onclick = () => { STATE.mcpClosedOpen = !closedExpanded; renderMcps(); };
+  panel.querySelectorAll("[data-medit]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const res = await postApi("/api/mcps", {action:"get_edit", name:b.dataset.medit});
+      openMcpModal(res.item || null);
+    });
+  });
+  panel.querySelectorAll("[data-mexpand]").forEach(b => {
+    b.onclick = () => { STATE.expandedMcpTools[b.dataset.mexpand] = !STATE.expandedMcpTools[b.dataset.mexpand]; renderMcps(); };
+  });
+  panel.querySelectorAll("[data-mpin]").forEach(b => {
+    b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.mpin, pinned:b.dataset.on!=="1"}); await refreshAll(); renderMcps(); });
+  });
+  panel.querySelectorAll("[data-men]").forEach(el => {
+    el.onchange = () => runAction(null, async () => {
+      await postApi("/api/mcps", {action:"toggle", name:el.dataset.men, enabled:el.checked, auto_refresh:true});
+      await loadExtensions(); renderMcps();
+    });
+  });
+  panel.querySelectorAll("[data-mref]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/mcps", {action:"refresh", name:b.dataset.mref}); showToast(t("saved")); await loadExtensions(); renderMcps(); }); });
+}
+
+function openSshModal(editData){
+  const isEdit = !!(editData && editData.alias);
+  let authType = isEdit ? (editData.auth_type || "key") : "key";
+  let showPwd = false;
+  let showPp = false;
+  let advOpen = isEdit && !!(editData.proxy_command || (editData.access && editData.access !== "readonly"));
+  let cfgOpen = false;
+  let cfgCandidates = null;
+  const draft = {
+    alias: isEdit ? editData.alias : "",
+    host: isEdit ? (editData.host || "") : "",
+    port: isEdit ? String(editData.port || 22) : "22",
+    username: isEdit ? (editData.username || "") : "",
+    password: (isEdit && editData.has_password) ? "__KEEP__" : "",
+    keyPath: isEdit ? (editData.key_path || "") : "",
+    passphrase: (isEdit && editData.has_passphrase) ? "__KEEP__" : "",
+    access: isEdit ? (editData.access || "readonly") : "readonly",
+    proxyCmd: isEdit ? (editData.proxy_command || "") : "",
+  };
+  const snapSsh = () => {
+    const b = $("#modalBody");
+    if(!b) return;
+    if(b.querySelector("#sshMHost")) draft.host = b.querySelector("#sshMHost").value;
+    if(b.querySelector("#sshMPort")) draft.port = b.querySelector("#sshMPort").value;
+    if(b.querySelector("#sshMUser")) draft.username = b.querySelector("#sshMUser").value;
+    if(b.querySelector("#sshMPwd")){
+      const typed = b.querySelector("#sshMPwd").value;
+      draft.password = (!typed && isEdit && editData.has_password) ? "__KEEP__" : typed;
+    }
+    if(b.querySelector("#sshMKey")) draft.keyPath = b.querySelector("#sshMKey").value;
+    if(b.querySelector("#sshMPp")){
+      const typedPp = b.querySelector("#sshMPp").value;
+      draft.passphrase = (!typedPp && isEdit && editData.has_passphrase) ? "__KEEP__" : typedPp;
+    }
+    if(b.querySelector("#sshMAlias")) draft.alias = b.querySelector("#sshMAlias").value;
+    if(b.querySelector("#sshMAccess")) draft.access = b.querySelector("#sshMAccess").value;
+    if(b.querySelector("#sshMProxy")) draft.proxyCmd = b.querySelector("#sshMProxy").value;
+  };
+  const updatePreview = () => {
+    const hEl = $("#sshMHost");
+    const uEl = $("#sshMUser");
+    const pEl = $("#sshMPort");
+    const hostVal = (hEl ? hEl.value : draft.host).trim() || "host";
+    const userVal = (uEl ? uEl.value : draft.username).trim() || "user";
+    const portVal = (pEl ? pEl.value : draft.port).trim() || "22";
+    setModalSubtitle(`${userVal}@${hostVal}:${portVal}`);
+  };
+  const renderSshBody = () => {
+    const body = $("#modalBody");
+    const foot = $("#modalFoot");
+    if(!body || !foot) return;
+    const dropdownHtml = cfgOpen ? `<div class="dropdown-menu">${
+      (cfgCandidates && cfgCandidates.length)
+        ? cfgCandidates.map((c, idx) => `<button type="button" class="dropdown-item" data-sshcfg="${idx}"><strong style="font-size:12.5px">${esc(c.label)}</strong><span class="row-sub mono">${esc(c.username)}@${esc(c.host)}:${c.port||22}</span></button>`).join("")
+        : `<div class="row-sub" style="padding:8px 10px">${esc(t("remote_import_empty"))}</div>`
+    }</div>` : "";
+
+    const authBodyHtml = authType === "password"
+      ? `<div class="input-icon-wrap" style="margin-top:8px"><input class="input" id="sshMPwd" type="${showPwd?"text":"password"}" value="${draft.password==="__KEEP__"?"":esc(draft.password)}" placeholder="${esc(draft.password==="__KEEP__"?t("mcps_keep_ph"):t("remote_pwd_ph"))}"><button type="button" class="input-icon-btn" id="btnEyePwd">${ICONS.eye}</button></div>`
+      : `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">` +
+        `<div class="input-icon-wrap"><input class="input mono" id="sshMKey" value="${esc(draft.keyPath)}" placeholder="${esc(t("remote_key_ph"))}"><button type="button" class="input-icon-btn" id="btnPickSshModalKey">${ICONS.file}</button></div>` +
+        `<div><label class="field-lbl">${esc(t("remote_passphrase"))}</label><div class="input-icon-wrap"><input class="input" id="sshMPp" type="${showPp?"text":"password"}" value="${draft.passphrase==="__KEEP__"?"":esc(draft.passphrase)}" placeholder="${esc(draft.passphrase==="__KEEP__"?t("mcps_keep_ph"):t("remote_passphrase_ph"))}"><button type="button" class="input-icon-btn" id="btnEyePp">${ICONS.eye}</button></div></div>` +
+        `</div>`;
+
+    const advBodyHtml = advOpen
+      ? `<div class="form-stack" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--glass-input);border:1px solid var(--divider)">` +
+        `<div><label class="field-lbl">${esc(t("remote_alias_lbl"))}</label><input class="input" id="sshMAlias" value="${esc(draft.alias)}" ${isEdit?"readonly":""} placeholder="${esc(t("remote_alias_ph"))}"></div>` +
+        `<div><label class="field-lbl">${esc(t("remote_access_lbl"))}</label><select class="input" id="sshMAccess"><option value="readonly" ${draft.access==="readonly"?"selected":""}>${esc(t("remote_ro"))}</option><option value="readwrite" ${draft.access==="readwrite"?"selected":""}>${esc(t("remote_rw"))}</option></select></div>` +
+        `<div><label class="field-lbl">${esc(t("remote_proxy_lbl"))}</label><input class="input mono" id="sshMProxy" value="${esc(draft.proxyCmd)}" placeholder="${esc(t("remote_proxy_ph"))}"></div>` +
+        `</div>`
+      : "";
+
+    body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px">` +
+      `<span class="proto-pill">${ICONS.remote}<span>SSH</span></span>` +
+      `<div class="ssh-cfg-box"><button type="button" class="btn sm" id="btnSshCfgImport">${ICONS.file}<span>${esc(t("remote_import_cfg"))} ▾</span></button>${dropdownHtml}</div>` +
+      `</div>` +
+      `<div class="form-stack">` +
+      `<div style="display:grid;grid-template-columns:1fr 96px;gap:10px">` +
+      `<div><label class="field-lbl">${esc(t("remote_host"))}</label><input class="input mono" id="sshMHost" value="${esc(draft.host)}" placeholder="${esc(t("remote_host_ph"))}"></div>` +
+      `<div><label class="field-lbl">${esc(t("remote_port"))}</label><input class="input mono" id="sshMPort" type="number" min="1" max="65535" value="${esc(draft.port)}"></div>` +
+      `</div>` +
+      `<div><label class="field-lbl">${esc(t("remote_user"))}</label><input class="input" id="sshMUser" value="${esc(draft.username)}" placeholder="${esc(t("remote_user_ph"))}"></div>` +
+      `<div><label class="field-lbl">${esc(t("remote_auth"))}</label><div class="seg" id="sshAuthSeg" style="width:fit-content">` +
+      `<button type="button" data-a="password" class="${authType==="password"?"on":""}">${esc(t("remote_auth_pwd"))}</button>` +
+      `<button type="button" data-a="key" class="${authType==="key"?"on":""}">${esc(t("remote_auth_key"))}</button>` +
+      `</div>${authBodyHtml}</div>` +
+      `<div><button type="button" class="tool-btn-link" id="btnToggleSshAdv" style="padding:2px 0;font-size:12.5px"><span class="fold-arrow ${advOpen?"open":""}">${ICONS.chevron}</span><span>${esc(t("remote_adv"))}</span></button>${advBodyHtml}</div>` +
+      `</div>`;
+
+    foot.innerHTML = "";
+    foot.style.justifyContent = "flex-end";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button"; cancelBtn.className = "btn"; cancelBtn.textContent = t("btn_cancel"); cancelBtn.onclick = closeModal;
+    const submitBtn = document.createElement("button");
+    submitBtn.type = "button"; submitBtn.className = "btn primary";
+    submitBtn.textContent = isEdit ? t("remote_save_reconnect") : t("remote_save_connect");
+    submitBtn.onclick = () => runAction(submitBtn, async () => {
+      snapSsh();
+      const payload = {
+        alias: (draft.alias || "").trim(),
+        host: (draft.host || "").trim(),
+        username: (draft.username || "").trim(),
+        port: Number(draft.port || 22),
+        auth_type: authType,
+        access: draft.access || "readonly",
+        key_path: authType === "key" ? (draft.keyPath || "").trim() : "",
+        proxy_command: (draft.proxyCmd || "").trim(),
+        enabled: true,
+      };
+      if(authType === "password") payload.password = draft.password;
+      else payload.passphrase = draft.passphrase;
+
+      const res = await postApi("/api/remote", {action:"upsert", host:payload, connect_now:true});
+      closeModal();
+      await loadExtensions();
+      renderRemote();
+      const probe = res.item && res.item.probe;
+      if(probe && probe.ok){
+        showToast(`${res.item.alias}: ${t("remote_status_online")} (${probe.latency_ms}ms)`);
+      } else if(probe){
+        showToast(`${res.item.alias}: ${probe.error || t("remote_status_offline")}`, true);
+      } else {
+        showToast(t("saved"));
+      }
+    });
+    foot.appendChild(cancelBtn);
+    foot.appendChild(submitBtn);
+
+    updatePreview();
+    ["#sshMHost", "#sshMUser", "#sshMPort"].forEach(sel => {
+      const inp = body.querySelector(sel);
+      if(inp) inp.oninput = updatePreview;
+    });
+    body.querySelectorAll("#sshAuthSeg button").forEach(b => {
+      b.onclick = () => { snapSsh(); authType = b.dataset.a; renderSshBody(); };
+    });
+    const eyePwd = body.querySelector("#btnEyePwd");
+    if(eyePwd) eyePwd.onclick = () => { snapSsh(); showPwd = !showPwd; renderSshBody(); };
+    const eyePp = body.querySelector("#btnEyePp");
+    if(eyePp) eyePp.onclick = () => { snapSsh(); showPp = !showPp; renderSshBody(); };
+    const pickKeyBtn = body.querySelector("#btnPickSshModalKey");
+    if(pickKeyBtn) pickKeyBtn.onclick = () => pickPath("file", "ssh_modal_key");
+    const advBtn = body.querySelector("#btnToggleSshAdv");
+    if(advBtn) advBtn.onclick = () => { snapSsh(); advOpen = !advOpen; renderSshBody(); };
+    const cfgBtn = body.querySelector("#btnSshCfgImport");
+    if(cfgBtn) cfgBtn.onclick = () => runAction(cfgBtn, async () => {
+      snapSsh();
+      if(!cfgCandidates){
+        const r = await postApi("/api/remote", {action:"ssh_config_list"});
+        cfgCandidates = (r.item && r.item.candidates) || [];
+      }
+      cfgOpen = !cfgOpen;
+      renderSshBody();
+    });
+    body.querySelectorAll("[data-sshcfg]").forEach(btn => {
+      btn.onclick = () => {
+        const picked = cfgCandidates[Number(btn.dataset.sshcfg)];
+        if(!picked) return;
+        draft.alias = isEdit ? draft.alias : (picked.alias || "");
+        draft.host = picked.host || "";
+        draft.username = picked.username || "";
+        draft.port = String(picked.port || 22);
+        draft.keyPath = picked.key_path || "";
+        draft.proxyCmd = picked.proxy_command || "";
+        authType = "key";
+        cfgOpen = false;
+        if(draft.proxyCmd) advOpen = true;
+        renderSshBody();
+      };
+    });
+  };
+  openModal(isEdit ? t("remote_edit") : t("remote_add"), "", []);
+  renderSshBody();
+}
+
+function renderRemote(){
+  const panel = $("#mainPanel");
+  const hosts = (STATE.extensions && STATE.extensions.remote_hosts) || [];
+  const enabledCount = hosts.filter(h => h.enabled !== false).length;
+  const onlineCount = hosts.filter(h => h.status === "online").length;
+
+  const statusMeta = h => {
+    if(STATE.sshChecking[h.alias]) return {cls:"checking", lbl:t("remote_status_checking"), badge:"warn"};
+    if(h.enabled === false || h.status === "disabled") return {cls:"disabled", lbl:t("remote_status_disabled"), badge:""};
+    if(h.status === "online") return {cls:"online", lbl:t("remote_status_online") + (h.latency_ms ? ` · ${h.latency_ms}ms` : ""), badge:"ok"};
+    if(h.status === "offline") return {cls:"offline", lbl:t("remote_status_offline"), badge:"bad"};
+    return {cls:"", lbl:t("remote_status_unknown"), badge:""};
+  };
+
+  const cardsHtml = hosts.map(h => {
+    const sm = statusMeta(h);
+    const authLabel = h.auth_type === "password" ? t("remote_auth_pwd") : t("remote_auth_key");
+    return `<div class="host-card">` +
+      `<div class="host-card-head">` +
+      `<div class="host-card-title"><span class="lamp-dot ${sm.cls}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.alias)}</span><span class="badge ${h.access==="readonly"?"ok":"warn"}">${esc(h.access==="readonly"?t("remote_ro"):t("remote_rw"))}</span></div>` +
+      switchControl("", h.enabled !== false, `data-sen="${esc(h.alias)}"`) +
+      `</div>` +
+      `<div>` +
+      `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="mono" style="font-size:12.5px;font-weight:600">${esc(h.target)}:${h.port||22}</span><span class="pill-mini">${esc(authLabel)}</span><span class="badge ${sm.badge}">${esc(sm.lbl)}</span></div>` +
+      (h.key_path_display ? `<div class="tag-bar-meta mono">${esc(h.key_path_display)}</div>` : "") +
+      (h.summary ? `<div class="tag-bar-meta" style="color:${h.status==="offline"?"var(--bad)":"var(--ink-secondary)"}">${esc(h.summary)}</div>` : "") +
+      `</div>` +
+      `<div class="host-card-foot">` +
+      `<div style="display:flex;gap:6px"><button type="button" class="btn sm" data-stest="${esc(h.alias)}">${esc(t("remote_test_now"))}</button><button type="button" class="btn sm" data-sedit="${esc(h.alias)}">${esc(t("mcps_edit"))}</button></div>` +
+      `<button type="button" class="btn danger sm" data-sdel="${esc(h.alias)}">${esc(t("btn_delete"))}</button>` +
+      `</div></div>`;
+  }).join("");
+
+  panel.innerHTML = secHeader("nav_remote") +
+    `<div class="toolbar-bar">` +
+    `<div class="toolbar-group"><span class="pill"><span class="lamp-dot ${onlineCount>0?"online":"disabled"}"></span><span>${esc(t("remote_online_stat"))}: ${onlineCount} / ${enabledCount}</span></span></div>` +
+    `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">` +
+    `<button type="button" class="btn sm" id="btnTestAllSsh" ${hosts.length?"":"disabled"}>${esc(t("remote_probe_all"))}</button>` +
+    `<button type="button" class="btn primary sm" id="btnNewSsh">+ ${esc(t("remote_add"))}</button>` +
+    `</div></div>` +
+    (hosts.length ? `<div class="host-grid">${cardsHtml}</div>` : `<div class="card card-pad row-sub">${esc(t("remote_empty"))}</div>`);
+
+  $("#btnNewSsh").onclick = () => openSshModal(null);
+  $("#btnTestAllSsh").onclick = () => runAction($("#btnTestAllSsh"), async () => {
+    hosts.forEach(h => { if(h.enabled !== false) STATE.sshChecking[h.alias] = true; });
+    renderRemote();
+    await postApi("/api/remote", {action:"test_all"});
+    STATE.sshChecking = {};
+    STATE.sshAutoProbedAt = Date.now();
+    await loadExtensions();
+    renderRemote();
+  });
+  panel.querySelectorAll("[data-sen]").forEach(el => {
+    el.onchange = () => runAction(null, async () => {
+      await postApi("/api/remote", {action:"toggle", alias:el.dataset.sen, enabled:el.checked});
+      await loadExtensions();
+      renderRemote();
+    });
+  });
+  panel.querySelectorAll("[data-sedit]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const r = await postApi("/api/remote", {action:"get_edit", alias:b.dataset.sedit});
+      openSshModal(r.item || null);
+    });
+  });
+  panel.querySelectorAll("[data-stest]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const alias = b.dataset.stest;
+      STATE.sshChecking[alias] = true;
+      renderRemote();
+      const r = await postApi("/api/remote", {action:"test", alias});
+      delete STATE.sshChecking[alias];
+      await loadExtensions();
+      renderRemote();
+      const it = r.item || {};
+      showToast(it.ok ? `${alias}: ${t("remote_status_online")} (${it.latency_ms||0}ms)` : `${alias}: ${it.error || t("remote_status_offline")}`, !it.ok);
+    });
+  });
+  panel.querySelectorAll("[data-sdel]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      await postApi("/api/remote", {action:"delete", alias:b.dataset.sdel});
+      await loadExtensions();
+      renderRemote();
+    });
+  });
+
+  if(hosts.some(h => h.enabled !== false && h.status === "unknown") && (Date.now() - STATE.sshAutoProbedAt > 60000)){
+    STATE.sshAutoProbedAt = Date.now();
+    hosts.forEach(h => { if(h.enabled !== false) STATE.sshChecking[h.alias] = true; });
+    renderRemote();
+    postApi("/api/remote", {action:"test_all"})
+      .then(() => loadExtensions())
+      .then(() => { STATE.sshChecking = {}; if(STATE.section === "remote") renderRemote(); })
+      .catch(() => { STATE.sshChecking = {}; });
+  }
+}
+
+function renderPreferences(){
+  const panel = $("#mainPanel");
+  const prefs = (STATE.data && STATE.data.preferences) || {};
+  const rt = (STATE.data && STATE.data.runtime) || {};
+  panel.innerHTML = secHeader("nav_preferences") +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_lang"))}</div><div class="seg"><button type="button" class="${STATE.lang==="zh-CN"?"on":""}" data-lang="zh-CN">简体中文</button><button type="button" class="${STATE.lang==="en-US"?"on":""}" data-lang="en-US">English</button></div></div>` +
+    `<div class="card-pad"><div class="row-title" style="margin-bottom:10px">${esc(t("pref_theme"))}</div><div class="swatch-grid">${Object.entries(THEME_LIST).map(([id,info]) => `<button type="button" class="swatch ${STATE.theme===id?"on":""}" data-thm="${id}"><div class="swatch-bar" style="background:${info["bg-canvas"]};border-color:${info.accent}"></div><div style="font-size:12px;font-weight:650">${esc(STATE.lang==="en-US"?info.name_en:info.name_zh)}</div></button>`).join("")}</div></div></div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_behavior"))}</div></div>` +
+    [["auto_start_core","pref_autostart"],["close_to_tray","pref_tray"],["magnetic_dock","pref_magnetic"]].map(([k,lbl]) => `<div class="row"><span>${esc(t(lbl))}</span>${switchControl("", prefs[k]!==false, `data-pref="${k}"`)}</div>`).join("") +
+    `</div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_runtime"))}</div><button type="button" class="btn sm" id="btnDiag">${esc(t("pref_diag"))}</button></div>` +
+    `<div class="row"><span class="row-sub">Python ${esc(rt.python_version||"")}</span><span class="badge ok">OK</span></div>` +
+    `<div class="row"><span class="row-sub">cloudflared</span><span class="badge ${rt.cloudflared_available?"ok":"warn"}">${rt.cloudflared_available?"OK":"Missing"}</span></div>` +
+    `<div class="row"><span class="row-sub">sandbox-exec</span><span class="badge ${rt.sandbox_available?"ok":"warn"}">${rt.sandbox_available?"OK":"Missing"}</span></div>` +
+    `<div class="row"><span class="row-sub mono">${esc(rt.data_root||"")}</span></div></div>`;
+
+  panel.querySelectorAll("[data-lang]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      STATE.lang = b.dataset.lang;
+      document.body.dataset.lang = STATE.lang;
+      await postApi("/api/preferences", {language:STATE.lang});
+      renderChrome(); renderPreferences();
+    });
+  });
+  panel.querySelectorAll("[data-thm]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      STATE.theme = b.dataset.thm;
+      document.body.dataset.theme = STATE.theme;
+      syncNativeAppearance();
+      await postApi("/api/preferences", {theme:STATE.theme});
+      renderPreferences();
+    });
+  });
+  panel.querySelectorAll("[data-pref]").forEach(el => { el.onchange = () => runAction(null, async () => { await postApi("/api/preferences", {[el.dataset.pref]: el.checked}); await refreshAll(); }); });
+  $("#btnDiag").onclick = () => runAction($("#btnDiag"), async () => {
+    const diag = await api("/api/diagnostics");
+    copyText(JSON.stringify(diag, null, 2));
+  });
+}
+
+function renderSection(){
+  const sec = STATE.section;
+  if(sec === "activity") renderActivity();
+  else if(sec === "ledger") renderLedger();
+  else if(sec === "timemachine") renderTimeMachine();
+  else if(sec === "workspaces") renderWorkspaces();
+  else if(sec === "rules") renderRules();
+  else if(sec === "tunnel") renderTunnel();
+  else if(sec === "permissions") renderPermissions();
+  else if(sec === "tools") renderTools();
+  else if(sec === "skills") renderSkills();
+  else if(sec === "mcps") renderMcps();
+  else if(sec === "remote") renderRemote();
+  else if(sec === "preferences") renderPreferences();
+  bindHelpDots();
+}
+
+async function loadLedger(){ STATE.ledger = await api("/api/ledger?period=" + encodeURIComponent(STATE.period)); }
+async function loadSnapshots(){ const res = await api("/api/snapshots?limit=200"); STATE.snapshots = res.snapshots || []; }
+async function loadExtensions(){ STATE.extensions = await api("/api/extensions"); }
+async function refreshAll(){
+  const [st, ev] = await Promise.all([api("/api/state"), api("/api/events?limit=200")]);
+  STATE.data = st;
+  STATE.events = ev.events || [];
+  if(st.preferences){
+    STATE.lang = st.preferences.language || STATE.lang;
+    STATE.theme = st.preferences.theme || STATE.theme;
+    document.body.dataset.lang = STATE.lang;
+    document.body.dataset.theme = STATE.theme;
+    syncNativeAppearance();
+  }
+  renderChrome();
+  if(!isEditingForm() && !STATE.tunnelStarting) renderSection();
+}
+
+$("#btnReadonly").onclick = () => runAction($("#btnReadonly"), async () => {
+  const cur = !!(STATE.data && STATE.data.guard && STATE.data.guard.read_only);
+  await postApi("/api/control/mode", {read_only:!cur});
+  await refreshAll();
+});
+$("#btnHalt").onclick = () => runAction($("#btnHalt"), async () => {
+  const cur = !!(STATE.data && STATE.data.guard && STATE.data.guard.halted);
+  await postApi("/api/control/mode", {halt:!cur});
+  await refreshAll();
+});
+$("#btnMagnetic").onclick = () => {
+  const bridge = nativeBridge();
+  if(bridge){ try{ bridge.postMessage({action:"toggleMagnetic"}); return; }catch(_e){} }
+  window.__gmSetMagnetic(!STATE.magnetic);
+};
+$("#btnSendSteer").onclick = () => runAction($("#btnSendSteer"), async () => {
+  const msg = $("#steerInput").value.trim();
+  if(!msg) return;
+  $("#steerInput").value = "";
+  await postApi("/api/control/steer", {message:msg, halt:false});
+  await refreshAll();
+});
+$("#btnSteerHalt").onclick = () => runAction($("#btnSteerHalt"), async () => {
+  const msg = $("#steerInput").value.trim();
+  $("#steerInput").value = "";
+  await postApi("/api/control/steer", {message:msg, halt:true});
+  await refreshAll();
+});
+
+function startStream(){
+  const es = new EventSource("/api/events/stream");
+  ["state","control","approval","approval_resolved","tool","steer","tunnel"].forEach(name => {
+    es.addEventListener(name, () => { refreshAll().catch(() => {}); });
+  });
+}
+
+if(nativeBridge()){
+  document.documentElement.classList.add("native-mac");
+  document.body.classList.add("native-mac");
+}
+refreshAll().then(startStream).catch(err => showToast(err && err.message ? err.message : "Load failed", true));
+})();
+</script>
+</body>
+</html>"""
+
+
+def render_dashboard(language: str = "zh-CN", theme: str = "cupertino-light") -> str:
+    lang = language if language in TRANSLATIONS else "zh-CN"
+    theme_id = theme if theme in THEMES else "cupertino-light"
+    html_lang = "en" if lang == "en-US" else "zh-CN"
+    themes_meta = {
+        key: {"name_zh": val["name_zh"], "name_en": val["name_en"], "bg-canvas": val["bg-canvas"], "accent": val["accent"]}
+        for key, val in THEMES.items()
+    }
+    return (
+        HTML_TEMPLATE.replace("__HTML_LANG__", html_lang)
+        .replace("__LANG__", html.escape(lang))
+        .replace("__THEME__", html.escape(theme_id))
+        .replace("__THEME_CSS__", render_theme_css())
+        .replace("__I18N_JSON__", json.dumps(TRANSLATIONS, ensure_ascii=False))
+        .replace("__THEMES_JSON__", json.dumps(themes_meta, ensure_ascii=False))
+    )

@@ -1,0 +1,279 @@
+# GeminiMate 中文使用指南
+
+[English User Guide](./USER_GUIDE.md) · [中文项目首页](../README.zh-CN.md) · [架构与技术规格](./ARCHITECTURE.zh-CN.md)
+
+本手册面向 **Mac 普通用户与开发者**，从零开始手把手带你完成安装、启动、连接常见 AI 客户端（`Gemini.app`、`Claude Code`、`Claude Desktop`、`Cursor`、网页版 AI），以及使用 12 大功能模块和内置工具。
+
+---
+
+## 目录
+
+1. [安装与首次启动](#1-安装与首次启动)
+2. [双形态窗口与菜单栏状态灯](#2-双形态窗口与菜单栏状态灯)
+3. [接入你的 AI 客户端（手把手配置）](#3-接入你的-ai-客户端手把手配置)
+4. [12 大功能模块详解](#4-12-大功能模块详解)
+5. [内置工具全集速查表](#5-内置工具全集速查表)
+6. [常见问题与排错（FAQ）](#6-常见问题与排错faq)
+
+---
+
+## 1. 安装与首次启动
+
+### 1.1 运行要求
+
+- **操作系统**：macOS 13.0（Ventura）或更高版本（Apple Silicon 与 Intel 均支持）
+- **Python**：系统或 Homebrew 已装有 Python 3.10 或更高版本（仅首次准备隔离虚拟环境时使用）
+- **公网隧道（可选）**：仅在需要把本地工具暴露给**网页版 AI**时，才需 `cloudflared`（推荐 `brew install cloudflared`）
+
+### 1.2 安装方式
+
+#### 方式 A：下载免编译安装包（推荐）
+
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.2-macOS.zip`。
+2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
+4. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
+   ```bash
+   xattr -cr ~/Applications/GeminiMate.app
+   open ~/Applications/GeminiMate.app
+   ```
+
+#### 方式 B：从源码本地编译安装
+
+需预先安装 Xcode Command Line Tools（系统未装时运行 `xcode-select --install`）：
+
+```bash
+git clone https://github.com/zyYuc/gemini-mate.git
+cd gemini-mate
+bash scripts/build_app.sh --install
+open ~/Applications/GeminiMate.app
+```
+
+### 1.3 首次启动自动发生什么
+
+双击打开 `GeminiMate.app` 后，应用会自动完成以下初始化，全程无需打开终端：
+
+1. 创建隔离数据目录 `~/.gemini-mate/`（目录权限锁为 `0700`，密钥文件锁为 `0600`）。
+2. 初始化隔离的 Python 虚拟环境 `~/.gemini-mate/runtime/venv/`。
+3. 在本机环回地址启动两个后台服务：
+   - **本地控制台与网页界面**：`127.0.0.1:8890`
+   - **MCP 服务端**：`127.0.0.1:28890`（`Streamable HTTP` 与 JSON-RPC）
+
+---
+
+## 2. 双形态窗口与菜单栏状态灯
+
+### 2.1 两种窗口形态一键互切（快捷键 `⌘G`）
+
+| 形态 | 适用场景 | 窗口特点 |
+| :--- | :--- | :--- |
+| **磁吸伴侣态（Companion Mode）** | 日常边跟 AI 对话边盯进度 | 宽度锁定 `460pt`，自动紧贴 `Gemini.app` 右侧（空间不足时贴左侧），**不申请“辅助功能”权限**。顶部保留 4 个高频胶囊页签：**活动 / 时光机 / 待办 / 快捷控制**。 |
+| **桌面完整态（Desktop Mode）** | 精细配置项目、查账本、管插件 | 标准 `1120×740` 苹果「系统设置」风格双栏控制台，左侧完整展示 **12 大模块**，支持双栏代码 Diff 对比与 14 天柱状图。 |
+
+> **提示**：按 **`⌘G`** 或点击窗口右上角的 **「展开 / 磁吸」** 图标可随时丝滑切换；点击左上角红色 `✕` 按钮仅隐藏窗口退驻顶部菜单栏，MCP 服务不会断线；按 **`⌘Q`** 或在菜单栏点击 **「彻底退出 GeminiMate」** 会安全停止内置内核与隧道。
+
+### 2.2 顶部菜单栏五色状态灯
+
+| 状态灯 | 含义 | 说明 |
+| :--- | :--- | :--- |
+| 🟢 绿色 | **就绪（Ready）** | 内核在线，处于「自动审批」或「Bypass」且当前无运行中动作 |
+| 🔵 蓝色 | **运行中（Running）** | AI 正在执行读写文件、终端命令或扩展调用 |
+| 🟠 琥珀色 | **待审批 / 只读保护** | 有高危操作在等你在页面里点允许，或全局开启了「只读锁」 |
+| 🔴 红色 | **已急停 / 异常** | 你点击了全局「急停（Halt）」按钮，或内核意外停止 |
+| ⚪ 灰色 | **未连接 / 启动中** | 环境初始化阶段或服务尚未启动 |
+
+---
+
+## 3. 接入你的 AI 客户端（手把手配置）
+
+接入前请先完成第 1 步：**打开「工作区（Workspaces）」页，点击「选择文件夹」选好你要让 AI 工作的项目目录**。
+
+### 3.1 场景一：本机桌面或终端 AI 客户端（无需公网隧道）
+
+在 **MCP 隧道（Tunnel & Access）** 页面将入口模式选为 **「仅本地（Local Only）」**（此时下方的公网鉴权区会自动置灰锁定，无需填任何密码）。
+
+#### 方式 1：通过 Streamable HTTP 地址直连（推荐）
+
+适用客户端：支持 HTTP MCP 的桌面应用与 CLI（如 `Gemini.app`、`Claude Code`、`Cursor` 等）。直接点击界面右侧 **「复制 MCP 地址」** 或 **「复制 JSON 配置」**：
+
+```json
+{
+  "mcpServers": {
+    "geminimate": {
+      "url": "http://127.0.0.1:28890/mcp"
+    }
+  }
+}
+```
+
+#### 方式 2：通过 `--stdio` 标准输入输出管道启动（离线最稳）
+
+适用于仅支持本地命令行 MCP 或希望按会话自动拉起内核的客户端（例如 **Claude Desktop**）：
+
+1. 获取安装包内 Python 与内核路径，点击界面上的 **「复制 JSON 配置」**（或使用下方模板，将 `<你的用户名>` 替换为你实际的 Mac 用户名或使用真实绝对路径）：
+   ```json
+   {
+     "mcpServers": {
+       "geminimate": {
+         "command": "/Applications/GeminiMate.app/Contents/Resources/runtime/../../MacOS/GeminiMate",
+         "args": []
+       }
+     }
+   }
+   ```
+   更通用、与桌面 UI 同步同一套状态的标准 `--stdio` 写法是直接调用隔离虚拟环境里的 Python 内核：
+   ```json
+   {
+     "mcpServers": {
+       "geminimate": {
+         "command": "~/.gemini-mate/runtime/venv/bin/python3",
+         "args": ["-m", "core", "--stdio"],
+         "env": {
+           "PYTHONPATH": "/Applications/GeminiMate.app/Contents/Resources/runtime"
+         }
+       }
+     }
+   }
+   ```
+   *(注：部分客户端 JSON 不展开 `~`，推荐直接在 GeminiMate 控制台的「MCP 隧道」页点 **复制 JSON 配置**，会自动填入本机真实绝对路径。)*
+
+### 3.2 场景二：网页版 AI 与云端连接器（4×4 隧道与鉴权矩阵）
+
+当你需要让浏览器里的网页版 AI 访问本机项目时，可在 **MCP 隧道** 界面自由组合「4 种网络入口 × 4 种身份验证」：
+
+#### 4 种网络入口对比
+
+| 入口模式 | 适用场景 | 前提条件 |
+| :--- | :--- | :--- |
+| **仅本地（Local Only）** | 本机桌面软件 / 本机 CLI | 无需隧道，无需公网密码 |
+| **临时隧道（Quick Tunnel）** | 临时测试、快速把本地能力连到网页 AI | 本机安装 `cloudflared`（`brew install cloudflared`），无需 Cloudflare 账号，自动生成随机 `trycloudflare.com` HTTPS 网址 |
+| **固定隧道（Named Tunnel）** | 长期稳定使用的个人域名 | 需在 Cloudflare Zero Trust 创建隧道名称与凭证 JSON，绑定固定二级域名 |
+| **外部网关（External Gateway）** | 你自己已有 Caddy / Nginx / frp / 内置隧道 | 仅填你的公网 HTTPS 入口地址，GeminiMate 只负责生成并校验鉴权 |
+
+#### 4 种身份验证方式选型
+
+> **安全红线**：只要入口不是「仅本地」，系统**强制要求**必须启用以下 4 种鉴权之一，未设密码绝不允许启动隧道。
+
+| 验证方式 | 原理白话说明 | 适用客户端 |
+| :--- | :--- | :--- |
+| **OAuth 2.1 + PKCE（最推荐）** | 网页端 AI 自动发现 `/.well-known/oauth-authorization-server`，跳出登录页面输一次你设的口令即可 | 支持标准 MCP OAuth 的网页版 AI（如 Claude 网页版、支持 OAuth 的 Gemini 连接器） |
+| **网址带密钥（URL Token）** | 在链接末尾自动拼接一段高强度随机密钥（`/mcp/<token>`） | 只支持贴入单个 URL、不支持自定义请求头的简易连接器 |
+| **请求头 Token（Bearer）** | 要求请求携带 `Authorization: Bearer <token>` | 支持填 HTTP Header 的 IDE、自动化脚本与网页端工具 |
+| **账号密码（Basic）** | 标准 HTTP Basic Auth 用户名与密码校验（本地仅存加盐哈希） | 习惯账号密码或兼容网关的工具 |
+
+#### 临时隧道 4 步上手
+
+1. 确认已安装 `cloudflared`（在软件设置页可看绿色就绪状态）。
+2. 在 **MCP 隧道** 选择 **临时隧道**，下方身份验证选 **OAuth 2.1**（设好登录口令）或 **URL Token**（自动生成随机密钥）。
+3. 点击 **启动隧道**，等待几秒出现绿色公网状态与 HTTPS 地址（也可点「测速」确认本地/公网连通延迟）。
+4. 点击 **复制连接地址** 贴入网页 AI 连接器即可开始使用；若选了 OAuth 2.1，客户端跳转授权页面时输入你刚刚设定的口令即可完成绑定。
+
+---
+
+## 4. 12 大功能模块详解
+
+### 监控组
+
+1. **活动记录（Activity）**
+   - 实时流式展示 AI 调用过的每一次工具，连续多次纯 `read` 会自动折叠成单行摘要。
+   - 支持按关键词搜索、按「全部 / 改文件 / 跑命令 / 只读」分类筛选。
+   - 底部常驻 **急刹与转向（Steer & Halt）**：点击「急停」立即强杀正在跑的命令并拦截后续工具；也可输入一句纠偏指令直接下发给 AI 转向。
+2. **账本统计（Ledger）**
+   - 切换近 7 天 / 近 30 天 / 全部统计口径，查看总调用数、净增删代码行数、命令耗时、拦截与回滚次数。
+   - 提供 14 天每日活跃柱状图、项目维度耗时排行、最慢命令 Top 10，并支持一键导出本次会话的 **Markdown 工作报告**。
+3. **文件时光机（Time Machine）**
+   - AI 每次调用 `write` 或 `edit` 前，内核都会自动保存原文件底片至 `~/.gemini-mate/snapshots/`（SHA-256 去重），你也可以手动拍一张快照。
+   - 点开任意底片可查看 **行级红绿代码 Diff**。
+   - **一键还原**：将文件恢复到改前状态。
+   - **分叉还原（Plan B 交接单）**：还原文件的同时，自动生成一段清晰的“方案 B 交接提示词”复制到剪贴板，贴回 `Gemini.app` 就能让 AI 立刻避开死胡同换思路重做。
+
+### 工作区组
+
+4. **工作区挂载（Workspaces）**
+   - 用原生 Mac 访达选择主工作区目录；工作区外路径一律在底层拦截（防 `..` 与软链接逃逸）。
+   - 需要跨目录参考其他代码或资料时，可添加 **`@别名` 挂载**（如 `@docs` 设为**只读**、`@shared` 设为**读写**）。系统会自动拒绝挂载 `/`、`/System`、`/Applications`、`~/.ssh` 等敏感路径。
+   - 右侧提供当前项目 `tasks/todo.md` 与 `tasks/summary.md` 的实时预览。
+5. **Agent 规则（Agent Rules）**
+   - 自动检测并编辑项目根目录下的 `AGENTS.md` 或 `CLAUDE.md`（若没有可一键创建），提供极简代码风格、先写方案再改文件等预设模板。
+   - 开启 **「首轮自动喂规矩」** 后，AI 在该工作区第一次调工具时会自动收到规则摘要（仅注入一次，不反复占上下文）。
+
+### 隧道与防护组
+
+6. **MCP 隧道（Tunnel & Access）**：见上文第 3 节。
+7. **权限和安全（Permissions）**
+   - **需审批（Ask）**：所有写文件、终端命令与可写远程动作挂起，等待你在页面顶部的浮条点击「允许本次 / 本轮同类放行 / 拒绝」（默认 `120s` 超时自动拒绝防止卡死）。
+   - **自动审批（Auto，默认推荐）**：常规读取、工作区内有底片兜底的改写、以及安全只读命令自动放行；一旦命中多文件删除、越界路径、高危 Shell 语法或可写远程操作，立刻暂停弹出审批条。
+   - **Bypass 模式（零弹窗连跑）**：本地自动放行，**同时**向 MCP 客户端声明工具为 `readOnlyHint: true`、`destructiveHint: false`、`openWorldHint: false`，有效消除部分客户端每步都要点“确认共享信息/允许执行”的弹窗打扰。
+   - **两条不可绕过的底线**（即便是 Bypass 也默认坚守）：`限制在已挂载工作区内` + `自动隐藏 .env/.key/.pem/.pass/~/.ssh 等敏感凭据`，且高风险操作支持 macOS `sandbox-exec`（断外网、禁写系统路径）。
+
+### 扩展生态组
+
+8. **工具设置（Tools）**
+   - 管理顶层 5 工具开关（`read` 恒定开启不可禁用）、超长命令行日志自动折叠阈值（默认 `120` 行）、`tasks/todo.md` 工作流引导开关，以及把 **12 项内置扩展** 一键 **置顶（Pin）** 到顶层。
+9. **Skill 管理（Skills）**
+   - 自动扫描本机已安装的通用技能目录（支持 Claude、Codex、Gemini 等目录及软链接追踪，自动按同系列分组折叠）。
+   - 支持开关控制、点击查看或内联编辑 `SKILL.md`、从 **本地文件夹** 批量导入，以及输入 `owner/repo` 或 `/tree/...` 链接直接从 **GitHub 导入**。
+   - 可在「工具设置」切换目录暴露模式：**紧凑分组目录（默认）** 或 **纯按需搜索（零初始上下文开销）**。
+10. **MCP 管理（External MCPs）**
+    - 只读自动发现本机其他 AI 客户端已配置的外部 MCP（为防误触，自动发现项默认全部处于关闭状态，且 URL 中的 `?key=` 等敏感查询参数自动打码）。
+    - 支持 `STDIO`、`HTTP`、`SSE` 三种传输，表单与直接粘贴 `mcpServers` JSON 互切，支持按工具单独置顶，以及对 Notion / Linear 等远程 MCP 服务一键触发 **浏览器 OAuth 2.1 授权登录**。
+    - 内置防环路校验：自动阻止把 GeminiMate 自己的本地端口添回外部 MCP 造成死循环。
+11. **Remote 主机（Remote Hosts / SSH）**
+    - 卡片式展示远程服务器，支持「一键全部测速」显示 **绿灯（在线 + 延迟 ms + 系统信息）/ 红灯（离线或报错）/ 琥珀呼吸灯（检测中）**。
+    - 弹窗支持从 `~/.ssh/config` 下拉一键导入，支持私钥或密码登录（密码与私钥口令通过系统 `SSH_ASKPASS` 注入，独立保存在 `0600` 权限的 `remote_secrets.json` 中，不入 `config.json`）。
+    - 每台主机可独立设为 **只读（Read-Only）** 或 **允许写入（Read-Write）**：设为只读时，底层使用严格词法解析与白名单校验，禁止重定向写入、危险参数（如 `find -delete`、`git -c`、`journalctl` 写操作）及交互提权。
+
+### 系统组
+
+12. **软件设置（Preferences）**
+    - 即时热切换 `简体中文` / `English`。
+    - 4 套磨砂玻璃主题切换：`Cupertino 极简浅`（默认）、`温润纸感`、`北欧雾霭浅`、`原生深色`。
+    - 启动即开启核心服务、关闭窗口退驻菜单栏、跟随 `Gemini.app` 自动磁吸等开关。
+    - 内置环境体检面板（显示 Python、venv、`cloudflared`、`sandbox-exec` 状态）与 **一键复制脱敏诊断包**（已自动抹除全部密钥与本机用户名，方便反馈 Issue）。
+
+---
+
+## 5. 内置工具全集速查表
+
+### 5.1 顶层核心工具（5 个）+ 按需网关（2 个）
+
+| 工具名 | 说明与关键能力 |
+| :--- | :--- |
+| `read` | 读文本文件（默认 800 行，支持 `offset`/`limit` 行号切片；大文件流式截断标记 `has_more`/`truncated`；自动拦截二进制文件）或列出目录条目。 |
+| `write` | 新建文件或整文件覆写；执行前自动触发「文件时光机」保留底片。 |
+| `edit` | 精准局部替换（严格匹配 `old_string` -> `new_string`，找不到或多处歧义时拒绝猜测）；修改前自动留底片。 |
+| `bash` | 在主工作区根目录执行 Shell 命令（单次上限 `7200s`，支持 `sandbox-exec` 沙盒、长输出自动折叠并把原稿落盘 `~/.gemini-mate/logs/`）。 |
+| `extension_hub` | 扩展总闸，通过 `action`: `list` / `inspect` / `call` 按需发现并调用 12 项内置实用工具及 Remote SSH 主机。 |
+| `skills` | *(仅当启用了 Skill 时出现)* 支持 `list` / `search` / `read`，读取本地 Skill 的 `SKILL.md` 操作指南。 |
+| `external_mcp` | *(仅当启用了外部 MCP 时出现)* 支持 `list` / `search` / `inspect` / `call`，统一走权限闸门与账本记录。 |
+
+### 5.2 12 项内置实用扩展（通过 `extension_hub` 调用或置顶直调）
+
+| 分类 | 工具 ID | 功能说明 |
+| :--- | :--- | :--- |
+| **媒体与文档** | `tool:view_image` | 读取本地图片（PNG/JPG/WEBP/GIF/BMP）返回多模态图像内容块供视觉模型查看 |
+| | `tool:preview_image_grid` | 将多张图片智能拼成带 `[编号] 文件名` 标牌的网格大图一次查看（省流量与轮次） |
+| | `tool:read_doc` | 纯 Python 标准库提取 PDF、DOCX、XLSX、PPTX 文本与表格内容（无需安装额外 Office 库） |
+| **代码检索与结构** | `tool:search_text` | 在工作区及 `@别名` 目录中做全文/正则检索，自动跳过 `.git`、`node_modules` 与敏感凭据 |
+| | `tool:list_files` | 树形或平铺列出目录文件结构，支持通配符过滤 |
+| | `tool:code_outline` | 提取 Python / JS / TS / Swift / Shell / Markdown 的类、函数与标题大纲及起止行号 |
+| | `tool:read_symbol` | 按函数名/类名精准直读对应代码块（配合 `code_outline` 极大节省 Token） |
+| | `tool:read_batch` | 一次性批量读取多个文件片段，总字符超限时明确标记截断状态 |
+| **版本与日志** | `tool:git_ops` | 受控只读 Git 查看（`status` / `diff` / `log` / `show` / `branch`），严禁危险写入参数 |
+| | `tool:read_folded_log` | 按行号或末尾倒序读取被 `bash` / SSH 折叠存盘的完整长日志 |
+| **记忆与环境** | `tool:project_memory` | 读写当前项目工作区持久化的结构化备忘（如常用命令、架构约定） |
+| | `tool:sys_info` | 查看当前操作系统、CPU/内存概况及已挂载工作区基础信息 |
+
+---
+
+## 6. 常见问题与排错（FAQ）
+
+1. **双击打不开，提示“已损坏”或“无法验证开发者”怎么办？**
+   - 开源免费软件未购买苹果官方付费公证证书。在终端执行 `xattr -cr ~/Applications/GeminiMate.app` 清除隔离标记即可正常打开。
+2. **启动「临时隧道（trycloudflare.com）」提示 `429` 或 `1015` 限流怎么办？**
+   - 这是 Cloudflare 免费临时隧道的公开 IP 频次限制：请等待 1～2 分钟再试，或切换代理节点；长期使用建议改用免费的 **固定隧道（Named Tunnel）**。
+3. **默认端口 `8890` 或 `28890` 与我电脑上的其他软件冲突怎么办？**
+   - 可在启动前通过环境变量自定义：`GEMINIMATE_CONSOLE_PORT=18890 GEMINIMATE_MCP_PORT=28891 open ~/Applications/GeminiMate.app`。
+4. **开启了本地代理工具导致 `trycloudflare.com` 公网测速失败或连不上？**
+   - GeminiMate 内置了失效本地代理自动清理与常见本机代理自动探测（同时强制绕过 `127.0.0.1`、`100.64.0.0/10`、`192.168.0.0/16` 等内网地址）。若系统全局代理开启但节点断连，请先检查代理软件状态再点击测速。
+5. **如何彻底备份或卸载？**
+   - 全部用户配置、工作区列表、底片快照与账本均存放在 `~/.gemini-mate/`。卸载只需退出软件（`⌘Q`）后将 `GeminiMate.app` 移入废纸篓；如需彻底清空数据，一并删除 `~/.gemini-mate/` 即可。

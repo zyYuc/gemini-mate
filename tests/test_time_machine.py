@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from core.application import GeminiMateService
+
+
+class TimeMachineTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.workspace_path = self.base / "workspace"
+        self.workspace_path.mkdir()
+        self.data_path = self.base / "data"
+        self.data_path.mkdir()
+        self.environment = patch.dict(os.environ, {"GEMINIMATE_HOME": str(self.data_path)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.service = GeminiMateService(self.workspace_path)
+
+    def test_restore_previous_file_contents_and_make_fork_note(self):
+        target = self.workspace_path / "draft.txt"
+        target.write_text("before\n")
+        snapshot = self.service.time_machine.before_write(target)
+        target.write_text("after\n")
+        restored = self.service.time_machine.restore(snapshot["id"], fork=True)
+        self.assertEqual(target.read_text(), "before\n")
+        self.assertIn("方案 B 交接单", restored["handoff"])
+
+    def test_new_file_snapshot_restore_removes_file(self):
+        target = self.workspace_path / "new.txt"
+        snapshot = self.service.time_machine.before_write(target)
+        target.write_text("new")
+        self.service.time_machine.restore(snapshot["id"])
+        self.assertFalse(target.exists())
+
+    def test_diff_shows_text_changes(self):
+        target = self.workspace_path / "draft.txt"
+        target.write_text("before\n")
+        snapshot = self.service.time_machine.before_write(target)
+        target.write_text("after\n")
+        result = self.service.time_machine.diff(snapshot["id"])
+        self.assertIn("-before", result["diff"])
+        self.assertIn("+after", result["diff"])
+
+    def test_manual_checkpoint_and_workflow_hints(self):
+        (self.workspace_path / "AGENTS.md").write_text("# Rules\nAlways test.\n")
+        (self.workspace_path / "app.txt").write_text("v1")
+        checkpoint = self.service.time_machine.create_checkpoint(label="v1-save")
+        first_read = self.service.call_tool("read", {"path": "app.txt"})
+        self.assertIn("Always test", first_read["project_rules"])
+        self.assertIsNone(first_read.get("workflow_hint"))
+        second_read = self.service.call_tool("read", {"path": "app.txt"})
+        self.assertNotIn("project_rules", second_read)
+        written = self.service.call_tool("write", {"path": "app.txt", "content": "v2"})
+        self.assertIn("tasks/todo.md", written["workflow_hint"])
+        self.service.time_machine.restore(checkpoint["id"])
+        self.assertEqual((self.workspace_path / "app.txt").read_text(), "v1")
+
+    def test_automatic_prune_preserves_blobs_used_by_manual_checkpoints(self):
+        from core.time_machine import MAX_AUTO_SNAPSHOTS
+
+        target = self.workspace_path / "important.txt"
+        target.write_text("manual-checkpoint-content", encoding="utf-8")
+        checkpoint = self.service.time_machine.create_checkpoint(label="keep-me")
+        shared_digest = checkpoint["files"][0]["digest"]
+
+        self.service.time_machine.before_write(target)
+        target.write_text("mutated-content", encoding="utf-8")
+        for index in range(MAX_AUTO_SNAPSHOTS + 5):
+            scratch_file = self.workspace_path / f"auto_{index % 3}.txt"
+            scratch_file.write_text(f"step-{index}", encoding="utf-8")
+            self.service.time_machine.before_write(scratch_file)
+
+        self.assertTrue((self.service.time_machine.blobs / f"{shared_digest}.z").is_file())
+        self.service.time_machine.restore(checkpoint["id"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "manual-checkpoint-content")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,63 @@
+"""GeminiMate 内核命令行入口。"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+import threading
+
+from .application import GeminiMateService
+from .mcp_server import http_server, serve_stdio
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="gemini-mate", description="GeminiMate 本地 AI 编程伴侣内核")
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--stdio", action="store_true", help="通过标准输入输出运行 MCP")
+    transport.add_argument("--http", action="store_true", help="通过 Streamable HTTP 运行 MCP")
+    parser.add_argument("--host", default="127.0.0.1", help="HTTP 监听地址，默认仅本机环回")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("GEMINIMATE_MCP_PORT", "28890")), help="MCP HTTP 端口")
+    parser.add_argument("--console-port", type=int, default=int(os.environ.get("GEMINIMATE_CONSOLE_PORT", "8890")), help="控制台端口")
+    parser.add_argument("--workspace", help="初始主工作区路径")
+    arguments = parser.parse_args()
+    service = GeminiMateService(arguments.workspace, mcp_port=arguments.port)
+
+    if arguments.stdio:
+        serve_stdio(service)
+        return
+
+    from .http_console import create_console_server
+
+    mcp = http_server(service, arguments.host, arguments.port)
+    console = create_console_server(service, "127.0.0.1", arguments.console_port, mcp_port=arguments.port)
+
+    def _graceful_exit(_signum, _frame):
+        service.shutdown()
+        threading.Thread(target=console.shutdown, daemon=True).start()
+        threading.Thread(target=mcp.shutdown, daemon=True).start()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, _graceful_exit)
+    signal.signal(signal.SIGINT, _graceful_exit)
+    threading.Thread(target=mcp.serve_forever, name="geminimate-mcp-http", daemon=True).start()
+
+    tunnel_cfg = service.auth.tunnel_config()
+    if tunnel_cfg.get("enabled") and tunnel_cfg.get("entry") != "local":
+        def _auto_start_tunnel() -> None:
+            try:
+                service.tunnel.start()
+            except Exception as error:
+                print(f"geminimate-tunnel: 未能自动拉起隧道（{error}）", flush=True)
+
+        threading.Thread(target=_auto_start_tunnel, name="geminimate-tunnel-boot", daemon=True).start()
+
+    try:
+        console.serve_forever()
+    finally:
+        service.shutdown()
+
+
+if __name__ == "__main__":
+    main()
