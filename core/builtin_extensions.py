@@ -13,6 +13,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +24,7 @@ from typing import Any
 from .doc_reader import read_document
 from .guard import Guard
 from .ledger import Ledger
+from .platform_compat import safe_chmod
 from .storage import data_root, load_config, update_config
 from .time_machine import TimeMachine
 from .tools_core import CoreTools
@@ -59,7 +61,13 @@ cols = int(payload["cols"])
 max_width = int(payload["max_width"])
 
 font = None
-for fp in ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"):
+for fp in (
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/arial.ttf",
+):
     try:
         font = ImageFont.truetype(fp, size=13)
         break
@@ -159,8 +167,14 @@ def _brace_end(lines: list[str], start: int) -> int:
 
 
 def _find_pil_python() -> str | None:
-    for py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3", shutil.which("python3") or ""):
-        if py and os.path.isfile(py) and os.access(py, os.X_OK):
+    for py in (
+        sys.executable,
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        shutil.which("python3") or "",
+        shutil.which("python") or "",
+    ):
+        if py and os.path.isfile(py):
             try:
                 res = subprocess.run([py, "-B", "-c", "import PIL"], capture_output=True, timeout=2.0, check=False)
                 if res.returncode == 0:
@@ -634,7 +648,13 @@ class BuiltinExtensions:
         from PIL import Image, ImageDraw, ImageFont, ImageOps  # type: ignore
 
         font = None
-        for fp in ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"):
+        for fp in (
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/arial.ttf",
+):
             if os.path.exists(fp):
                 with suppress(Exception):
                     font = ImageFont.truetype(fp, size=13)
@@ -1099,7 +1119,7 @@ class BuiltinExtensions:
                 return {"file": mem_file.name, "deduped": True, "entry": entry}
             updated = (existing.rstrip() + "\n" if existing.strip() else "# Project Memory\n\n") + entry + "\n"
             mem_file.write_text(updated, encoding="utf-8")
-            mem_file.chmod(0o600)
+            safe_chmod(mem_file, 0o600)
         return {"file": mem_file.name, "appended": True, "entry": entry}
 
     def _sys_info(self, _args: dict[str, Any]) -> dict[str, Any]:

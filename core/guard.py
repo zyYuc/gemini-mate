@@ -13,6 +13,7 @@ from typing import Any
 
 from .events import EventBus
 from .ledger import Ledger
+from .platform_compat import terminate_process_tree
 from .storage import load_config, update_config
 from .workspace import WorkspaceManager
 
@@ -68,40 +69,23 @@ class Guard:
 
     @staticmethod
     def _kill_process(process: Any) -> None:
-        import os
-        import signal
-
-        try:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-        except (OSError, AttributeError):
-            try:
-                process.kill()
-            except OSError:
-                pass
+        terminate_process_tree(process, force=True)
 
     def unregister_process(self, process: Any) -> None:
         with self._lock:
             self._active_processes.discard(process)
 
     def interrupt_running(self) -> int:
-        import os
-        import signal
-
         with self._lock:
             processes = list(self._active_processes)
         killed = 0
         for process in processes:
             try:
                 if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    terminate_process_tree(process, force=True)
                     killed += 1
             except (OSError, AttributeError):
-                try:
-                    process.kill()
-                    killed += 1
-                except OSError:
-                    pass
+                pass
         return killed
 
     def begin_run(self, tool: str = "tool_call", target: str = "") -> None:

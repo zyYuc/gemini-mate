@@ -1,7 +1,7 @@
 # GeminiMate（Gemini 本地伴侣）
 
-[![Release](https://img.shields.io/badge/release-v1.0.5-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#快速开始)
+[![Release](https://img.shields.io/badge/release-v1.1.0-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Platform](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Web-1.1.0-1D1D1F.svg)](#快速开始)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20标准库零三方依赖-34C759.svg)](#系统架构)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
@@ -62,9 +62,9 @@ flowchart LR
 
 ## 快速开始
 
-### 方式一：直接下载安装包（推荐普通用户）
+### 方式一：macOS 免编译安装包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.5-macOS.zip`。
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-macOS.zip`。
 2. 解压后将 `GeminiMate.app` 拖入 `~/Applications` 或 `/Applications`。
 3. 由于开源发布包采用本地签名（未购买付费 Apple 公证签名），首次打开前请在终端执行一次放行命令移除隔离属性：
    ```bash
@@ -72,13 +72,27 @@ flowchart LR
    open ~/Applications/GeminiMate.app
    ```
 
-### 方式二：从源码编译安装（开发者）
+### 方式二：Windows 免安装桌面版（零 Python 环境要求）
 
-运行环境要求：**macOS 13.0+**、**Xcode Command Line Tools**（含 `swiftc`）以及 **Python 3.10+**：
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-Windows-x64.zip` 并解压到任意目录。
+2. 双击 **`GeminiMate.exe`** 即可启动本地 MCP 服务（`127.0.0.1:28890/mcp`），自动以独立应用窗打开控制台（`http://127.0.0.1:8890/`），右下角提供系统托盘图标（可随时打开控制台、只读、急停、退出）。
+   - **首次运行提示**：开源免费打包未购买商业证书，若 Windows 弹出「已保护你的电脑」蓝框，点 **「更多信息 → 仍要运行」** 即可。
+   - **安全护栏差异**：Windows 没有苹果系统的 `sandbox-exec` 沙盒笼，因此命令会通过 PowerShell / cmd 直接执行，仍受工作区边界、敏感文件隐藏与审批模式保护。
+
+### 方式三：通用本地网页版 / 从源码运行（支持 macOS / Windows / Linux）
+
+只要装有 **Python 3.10+**，任何系统都可以一行命令拉起本地内核与网页控制台：
 
 ```bash
 git clone https://github.com/zyYuc/gemini-mate.git
 cd gemini-mate
+python3 -m core --http
+# 浏览器打开 http://127.0.0.1:8890/ 即可使用完整控制台
+```
+
+如需在 macOS 从源码编译原生 `.app`（需安装 Xcode Command Line Tools）：
+
+```bash
 bash scripts/build_app.sh --install
 open ~/Applications/GeminiMate.app
 ```

@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .platform_compat import IS_WINDOWS
 from .storage import data_root, load_config, load_json, save_json
 
 
@@ -133,22 +134,36 @@ class WorkspaceManager:
         if not re.fullmatch(r"[\w\u4e00-\u9fff-]{1,48}", cleaned_alias):
             raise WorkspaceError("挂载别名仅支持 1-48 位字母、数字、中文、下划线或短横线")
 
-        system_subtree_roots = [
-            Path("/System"),
-            Path("/Applications"),
-            Path("/Library"),
-            Path("/usr"),
-            Path("/bin"),
-            Path("/sbin"),
-            Path("/etc"),
-        ]
-        for protected in system_subtree_roots:
-            protected_real = protected.resolve(strict=False)
-            if resolved == protected_real or protected_real in resolved.parents:
-                raise WorkspaceError("不能直接挂载系统目录")
-        for exact_root in (Path("/"), Path("/var"), Path("/private")):
-            if resolved == exact_root.resolve(strict=False):
+        if IS_WINDOWS:
+            if resolved == Path(resolved.anchor):
                 raise WorkspaceError("不能直接挂载系统根目录")
+            win_dir = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+            win_roots = [win_dir]
+            for env_key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+                val = os.environ.get(env_key)
+                if val:
+                    win_roots.append(Path(val))
+            for protected in win_roots:
+                protected_real = protected.resolve(strict=False)
+                if resolved == protected_real or protected_real in resolved.parents:
+                    raise WorkspaceError("不能直接挂载系统目录")
+        else:
+            system_subtree_roots = [
+                Path("/System"),
+                Path("/Applications"),
+                Path("/Library"),
+                Path("/usr"),
+                Path("/bin"),
+                Path("/sbin"),
+                Path("/etc"),
+            ]
+            for protected in system_subtree_roots:
+                protected_real = protected.resolve(strict=False)
+                if resolved == protected_real or protected_real in resolved.parents:
+                    raise WorkspaceError("不能直接挂载系统目录")
+            for exact_root in (Path("/"), Path("/var"), Path("/private")):
+                if resolved == exact_root.resolve(strict=False):
+                    raise WorkspaceError("不能直接挂载系统根目录")
 
         secret_roots = [Path.home() / ".ssh", data_root()]
         for secret_dir in secret_roots:

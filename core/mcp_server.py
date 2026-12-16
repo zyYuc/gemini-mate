@@ -453,7 +453,7 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.0.5",
+                "version": "1.1.0",
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,

@@ -49,6 +49,7 @@ class UiContractTests(unittest.TestCase):
             "localAccessCard", "publicAccessCard", "btnCopyLocalUrl", "btnCopyPubUrl", "btnCheckPub",
             "chkSandbox", "chkNetwork", "chkRestrictWs", "chkHideSec",
             "qSandbox", "qNetwork", "PERM_PRESETS", "permissions_preview", "remote_direct_tip",
+            "sidebarVersion", "btnRepoGithub", "sidebar-footer",
         ):
             self.assertIn(token, html_doc)
         self.assertNotIn("oauth_srv_active", html_doc)

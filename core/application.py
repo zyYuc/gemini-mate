@@ -13,6 +13,7 @@ from .builtin_extensions import BUILTIN_CATEGORIES, BuiltinExtensions
 from .events import EventBus
 from .guard import Guard
 from .ledger import Ledger
+from .platform_compat import IS_WINDOWS, sandbox_supported
 from .remote_ssh import RemoteSshManager
 from .skills_ext import ExternalMcpManager, SkillsManager
 from .storage import load_config
@@ -429,6 +430,14 @@ class GeminiMateService:
                 "长耗时任务请直接传大 timeout（最高 7200 秒）或单条 while 循环等待到底，勿拆成多次短 sleep 轮询；"
                 "未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。"
             )
+            if not sandbox_supported():
+                ws_text = "仅限工作区及已挂载目录读写" if restrict_ws else "允许读写本机路径"
+                sec_text = "隐藏敏感凭据路径" if hide_sec else "允许访问敏感凭据路径"
+                shell_name = "PowerShell / cmd" if IS_WINDOWS else "本机终端"
+                return (
+                    f"在{shell_name}直接运行命令（当前系统不支持 macOS 系统沙盒，允许网络访问，按{ws_text}、{sec_text}策略护航）。"
+                    + long_contract
+                )
             if not sandbox_on:
                 return (
                     "在本机真实终端环境直接运行命令（已关闭系统沙盒，允许网络访问、本机完整路径与真实 $HOME 环境）。"
@@ -450,7 +459,9 @@ class GeminiMateService:
         enabled_hosts = self._enabled_remote_hosts()
         ws_part = "仅限已授权工作区与 @挂载" if rules["restrict_workspace"] else "已放开工作区外本机路径"
         sec_part = "涉及凭据的路径会被隐藏" if rules["hide_secrets"] else "已允许读取含凭据路径"
-        if not rules["sandbox_enabled"]:
+        if not sandbox_supported():
+            bash_part = "本地命令直跑本机终端（当前系统无 macOS 系统沙盒）"
+        elif not rules["sandbox_enabled"]:
             bash_part = "本地 bash 已关闭沙盒（直跑真实终端、允许联网与完整 $HOME）"
         elif rules["allow_network"]:
             bash_part = "本地 bash 运行于系统沙盒内（允许联网）"
@@ -803,7 +814,7 @@ class GeminiMateService:
                 result = {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "GeminiMate", "version": "1.0.5"},
+                    "serverInfo": {"name": "GeminiMate", "version": "1.1.0"},
                     "instructions": self._build_instructions(),
                 }
             elif method == "notifications/initialized" or method.startswith("notifications/"):

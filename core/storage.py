@@ -9,6 +9,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from .platform_compat import safe_chmod
+
 
 _CONFIG_LOCK = threading.RLock()
 
@@ -42,9 +44,9 @@ def save_json(path: Path, value: Any, mode: int = 0o600) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        temporary.chmod(mode)
+        safe_chmod(temporary, mode)
         os.replace(temporary, path)
-        path.chmod(mode)
+        safe_chmod(path, mode)
     finally:
         try:
             temporary.unlink()

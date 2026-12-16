@@ -361,11 +361,17 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
         codex_dir = self.base / ".codex" / "skills"
         for d in (real_store, claude_dir, codex_dir):
             d.mkdir(parents=True, exist_ok=True)
+        symlink_created = True
         for sname in ("remotion-create", "remotion-render"):
             target = real_store / sname
             target.mkdir()
             (target / "SKILL.md").write_text(f"---\nname: {sname}\ndescription: Demo {sname}\n---\n\nbody\n", encoding="utf-8")
-            (claude_dir / sname).symlink_to(target)
+            try:
+                (claude_dir / sname).symlink_to(target)
+            except OSError:
+                symlink_created = False
+                import shutil
+                shutil.copytree(target, claude_dir / sname)
         (codex_dir / "remotion-create").mkdir()
         (codex_dir / "remotion-create" / "SKILL.md").write_text("---\nname: remotion-create\ndescription: Duplicate\n---\n\nbody\n", encoding="utf-8")
 
@@ -376,7 +382,8 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             self.assertIn("remotion-render", by_name)
             self.assertEqual(by_name["remotion-create"]["group"], "remotion")
             self.assertEqual(by_name["remotion-create"]["agents"], ["Claude", "Codex"])
-            self.assertTrue(by_name["remotion-create"]["linked_from"])
+            if symlink_created:
+                self.assertTrue(by_name["remotion-create"]["linked_from"])
 
             self.service.skills.batch_set_enabled(["remotion-create", "remotion-render"], False)
             after_off = {item["name"]: item["enabled"] for item in self.service.skills.list_skills(self.service.workspace.root)}

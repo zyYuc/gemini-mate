@@ -5,11 +5,10 @@ from __future__ import annotations
 import concurrent.futures
 import glob
 import os
-import pwd
 import re
 import shlex
-import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .guard import Guard
+from .platform_compat import IS_WINDOWS, current_username, popen_group_kwargs, safe_chmod, terminate_process_tree
 from .storage import data_root, load_config, load_json, save_json, update_config
 
 
@@ -259,10 +259,7 @@ class RemoteSshManager:
         root_cfg = config_file or (Path(env_cfg).expanduser() if env_cfg else (Path.home() / ".ssh" / "config"))
         if not root_cfg.is_file():
             return []
-        try:
-            default_user = pwd.getpwuid(os.getuid()).pw_name
-        except KeyError:
-            default_user = os.environ.get("USER", "root")
+        default_user = current_username()
 
         results: list[dict[str, Any]] = []
         seen_hosts: set[str] = set()
@@ -374,8 +371,11 @@ class RemoteSshManager:
         connect_timeout: int = 8,
     ) -> list[str]:
         ssh_bin = os.environ.get("GEMINIMATE_SSH_BIN", "ssh").strip() or "ssh"
-        argv = [
-            ssh_bin,
+        if IS_WINDOWS and ssh_bin.lower().endswith(".py"):
+            argv = [sys.executable, ssh_bin]
+        else:
+            argv = [ssh_bin]
+        argv.extend([
             "-o",
             f"BatchMode={'yes' if batch_mode else 'no'}",
             "-o",
@@ -384,7 +384,7 @@ class RemoteSshManager:
             "StrictHostKeyChecking=accept-new",
             "-p",
             str(spec.get("port", 22)),
-        ]
+        ])
         if not batch_mode:
             argv.extend(["-o", "NumberOfPasswordPrompts=1"])
         if spec.get("auth_type") == "password":
@@ -410,20 +410,16 @@ class RemoteSshManager:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            start_new_session=True,
+            encoding="utf-8",
+            errors="replace",
+            **popen_group_kwargs(),
         )
         self.guard.register_process(process)
         try:
             stdout, stderr = process.communicate(timeout=timeout)
             return subprocess.CompletedProcess(argv, int(process.returncode or 0), stdout or "", stderr or "")
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (OSError, AttributeError):
-                try:
-                    process.kill()
-                except OSError:
-                    pass
+            terminate_process_tree(process, force=True)
             stdout, stderr = process.communicate()
             msg = f"远程命令超过 {timeout} 秒，已结束等待。"
             combined_err = f"{(stderr or '').rstrip()}\n{msg}".lstrip() if stderr else msg
@@ -450,9 +446,13 @@ class RemoteSshManager:
 
         argv = self._build_ssh_argv(spec, remote_command, batch_mode=False, connect_timeout=connect_timeout)
         with tempfile.TemporaryDirectory() as tmp_str:
-            askpass_path = Path(tmp_str) / "askpass.sh"
-            askpass_path.write_text("#!/bin/sh\nprintf '%s\\n' \"$GEMINIMATE_SSH_SECRET\"\n", encoding="utf-8")
-            askpass_path.chmod(0o700)
+            if IS_WINDOWS:
+                askpass_path = Path(tmp_str) / "askpass.cmd"
+                askpass_path.write_text("@echo off\r\necho %GEMINIMATE_SSH_SECRET%\r\n", encoding="utf-8")
+            else:
+                askpass_path = Path(tmp_str) / "askpass.sh"
+                askpass_path.write_text("#!/bin/sh\nprintf '%s\\n' \"$GEMINIMATE_SSH_SECRET\"\n", encoding="utf-8")
+                safe_chmod(askpass_path, 0o700)
             env = dict(os.environ)
             env["SSH_ASKPASS"] = str(askpass_path)
             env["SSH_ASKPASS_REQUIRE"] = "force"
@@ -501,7 +501,7 @@ class RemoteSshManager:
             full_log_path = log_dir / f"ssh-{int(time.time())}-{os.getpid()}-{os.urandom(4).hex()}.log"
             log_content = raw_stdout if not raw_stderr else (f"{raw_stdout}\n[stderr]\n{raw_stderr}" if raw_stdout else f"[stderr]\n{raw_stderr}")
             full_log_path.write_text(log_content, encoding="utf-8")
-            full_log_path.chmod(0o600)
+            safe_chmod(full_log_path, 0o600)
             payload["omitted_chars"] = omitted_chars
             payload["omitted_bytes"] = omitted_bytes
             payload["full_log"] = str(full_log_path)

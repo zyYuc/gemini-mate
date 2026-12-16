@@ -5,9 +5,9 @@ from __future__ import annotations
 import html
 import json
 import os
+import platform
 import queue
 import shutil
-import subprocess
 import sys
 import time
 import urllib.parse
@@ -16,8 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .application import GeminiMateService
 from .auth_gateway import AuthConfigError
+from .platform_compat import pick_path_dialog, sandbox_supported
 from .storage import data_root, load_config, update_config
 from .tunnel_manager import TunnelError
 from .workspace import WorkspaceError
@@ -68,13 +70,14 @@ def _local_browser_url_allowed(value: str | None, port: int) -> bool:
 def _runtime_status(service: GeminiMateService) -> dict[str, Any]:
     runtime_dir = data_root() / "runtime"
     return {
+        "platform": platform.system(),
         "python_path": sys.executable,
         "python_version": sys.version.split()[0],
-        "venv_exists": (runtime_dir / "venv" / "bin" / "python3").is_file(),
+        "venv_exists": (runtime_dir / "venv" / "bin" / "python3").is_file() or (runtime_dir / "venv" / "Scripts" / "python.exe").is_file(),
         "cloudflared_path": service.tunnel.find_cloudflared() or "",
         "cloudflared_available": service.tunnel.find_cloudflared() is not None,
         "data_root": str(data_root()),
-        "sandbox_available": shutil.which("sandbox-exec") is not None,
+        "sandbox_available": sandbox_supported(),
     }
 
 
@@ -85,6 +88,8 @@ def build_console_state(service: GeminiMateService) -> dict[str, Any]:
     tunnel_state = service.tunnel.status()
     return {
         "ok": True,
+        "version": __version__,
+        "repo_url": "https://github.com/zyYuc/gemini-mate",
         "started_at": service.started_at,
         "pid": os.getpid(),
         "mcp_port": service.mcp_port,
@@ -622,19 +627,9 @@ def make_console_handler(service: GeminiMateService):
                     return
 
                 if route == "/api/pick-folder":
-                    if shutil.which("osascript") is None:
-                        self._send(200, {"cancelled": True, "path": ""})
-                        return
                     mode = str(body.get("mode") or "folder")
-                    if mode == "file":
-                        script = 'POSIX path of (choose file with prompt "Select File")'
-                    else:
-                        script = 'POSIX path of (choose folder with prompt "Select Project Folder")'
-                    completed = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=60, check=False)
-                    if completed.returncode != 0:
-                        self._send(200, {"cancelled": True, "path": ""})
-                        return
-                    self._send(200, {"cancelled": False, "path": completed.stdout.strip().rstrip("/") or "/"})
+                    cancelled, picked = pick_path_dialog(mode)
+                    self._send(200, {"cancelled": cancelled, "path": picked})
                     return
 
                 self._send(404, {"error": "Not Found"})

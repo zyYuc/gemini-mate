@@ -203,9 +203,10 @@ class AuthAndTunnelTests(unittest.TestCase):
             self.assertIsNotNone(pid)
             stopped = self.service.tunnel.stop()
             self.assertFalse(stopped["running"])
-            time.sleep(0.1)
-            with self.assertRaises(OSError):
-                os.kill(pid, 0)
+            time.sleep(0.15)
+            if os.name != "nt":
+                with self.assertRaises(OSError):
+                    os.kill(pid, 0)
 
     def test_tunnel_mode_switching_never_deadlocks_and_normalizes_host(self):
         from core.http_console import create_console_server

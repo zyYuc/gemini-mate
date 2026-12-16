@@ -15,6 +15,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from .platform_compat import safe_chmod
 from .storage import data_root, load_config
 from .workspace import WorkspaceManager
 
@@ -44,7 +45,7 @@ class TimeMachine:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-        self.index.chmod(0o600)
+        safe_chmod(self.index, 0o600)
         self._prune_automatic()
 
     def _prune_automatic(self) -> None:
@@ -74,7 +75,7 @@ class TimeMachine:
             with temporary.open("w", encoding="utf-8") as handle:
                 for item in kept:
                     handle.write(json.dumps(item, ensure_ascii=False) + "\n")
-            temporary.chmod(0o600)
+            safe_chmod(temporary, 0o600)
             os.replace(temporary, self.index)
 
     def _store_blob(self, data: bytes) -> str:
@@ -83,7 +84,7 @@ class TimeMachine:
         if not blob.exists():
             temporary = blob.with_suffix(f".{uuid.uuid4().hex}.tmp")
             temporary.write_bytes(zlib.compress(data, level=6))
-            temporary.chmod(0o600)
+            safe_chmod(temporary, 0o600)
             os.replace(temporary, blob)
         return digest
 
@@ -226,7 +227,7 @@ class TimeMachine:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            temporary.chmod(mode)
+            safe_chmod(temporary, mode)
             os.replace(temporary, target)
         finally:
             try:

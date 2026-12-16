@@ -9,13 +9,11 @@ import html
 import ipaddress
 import json
 import os
-import pwd
 import queue
 import re
 import secrets
 import shlex
 import shutil
-import signal
 import socket
 import stat
 import subprocess
@@ -33,7 +31,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from .storage import data_root, load_json, save_json
+from .platform_compat import popen_group_kwargs, real_home_dir, safe_chmod, terminate_process_tree
+from .storage import data_root, load_json, save_json, update_config
 
 
 SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -101,10 +100,7 @@ def _mask_url_secrets(url: str) -> str:
 
 
 def _safe_child_env() -> dict[str, str]:
-    try:
-        real_home = pwd.getpwuid(os.getuid()).pw_dir
-    except KeyError:
-        real_home = str(Path.home())
+    real_home = real_home_dir()
     env = {key: value for key, value in os.environ.items() if not key.startswith("GEMINIMATE_")}
     env["HOME"] = real_home
     env["NO_PROXY"] = NO_PROXY_HOSTS
@@ -627,7 +623,7 @@ class SkillsManager:
         skill_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         md_path = skill_dir / "SKILL.md"
         md_path.write_text(document, encoding="utf-8")
-        md_path.chmod(0o600)
+        safe_chmod(md_path, 0o600)
         with self._lock:
             self._disabled.discard(cleaned_name)
             self._save_state()
@@ -733,7 +729,7 @@ class SkillsManager:
             out_file = dst_dir / rel_path
             out_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shutil.copy2(src_file, out_file)
-            out_file.chmod(0o600 if not os.access(src_file, os.X_OK) else 0o700)
+            safe_chmod(out_file, 0o600 if not os.access(src_file, os.X_OK) else 0o700)
         save_json(dst_dir / ".gm_origin.json", {"origin": origin[:160]})
 
     def import_from_folder(self, folder_path: str, origin_override: str | None = None) -> list[dict[str, Any]]:
@@ -939,17 +935,7 @@ class _StdioMcpClient:
             self._proc = None
             self._initialized = False
         if proc is not None and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
-                proc.terminate()
-            try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    proc.kill()
+            terminate_process_tree(proc, force=False, wait_timeout=1.5)
         if proc is not None:
             for stream in (proc.stdin, proc.stdout, proc.stderr):
                 if stream is not None:
@@ -989,15 +975,17 @@ class _StdioMcpClient:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
-            start_new_session=True,
+            **popen_group_kwargs(),
         )
         self._proc = proc
         threading.Thread(target=self._drain_stderr, args=(proc,), daemon=True).start()
         try:
             self._rpc(
                 "initialize",
-                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.0.5"}},
+                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
                 timeout=float(self.cfg.get("startup_timeout", 15.0)),
             )
             self._notify("notifications/initialized", {})
@@ -1138,7 +1126,7 @@ class _HttpMcpClient:
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": "initialize",
-                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.0.5"}},
+                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
             },
             timeout=float(self.cfg.get("startup_timeout", 15.0)),
         )
@@ -1390,7 +1378,7 @@ class _SseMcpClient:
             return
         self._rpc(
             "initialize",
-            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.0.5"}},
+            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
             timeout=timeout,
         )
         self._notify("notifications/initialized", {})

@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -21,6 +22,7 @@ from typing import Any
 
 from .auth_gateway import AuthConfigError, AuthGateway
 from .events import EventBus
+from .platform_compat import IS_WINDOWS, normal_termination_codes, popen_group_kwargs, terminate_process_tree
 from .storage import data_root
 
 
@@ -59,22 +61,23 @@ class TunnelManager:
         env_bin = os.environ.get("GEMINIMATE_CLOUDFLARED_BIN", "").strip()
         if env_bin:
             path = Path(env_bin).expanduser()
-            if path.is_file() and os.access(path, os.X_OK):
+            if path.is_file() and (IS_WINDOWS or os.access(path, os.X_OK)):
                 return str(path)
             return None
+        bin_name = "cloudflared.exe" if IS_WINDOWS else "cloudflared"
         candidates = [
-            data_root() / "runtime" / "cloudflared",
+            data_root() / "runtime" / bin_name,
             Path("/opt/homebrew/bin/cloudflared"),
             Path("/usr/local/bin/cloudflared"),
         ]
         for candidate in candidates:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
+            if candidate.is_file() and (IS_WINDOWS or os.access(candidate, os.X_OK)):
                 return str(candidate)
-        found = shutil.which("cloudflared")
+        found = shutil.which("cloudflared") or (shutil.which("cloudflared.exe") if IS_WINDOWS else None)
         if found:
             return found
-        fallback = Path.home() / ".local" / "bin" / "cloudflared"
-        if fallback.is_file() and os.access(fallback, os.X_OK):
+        fallback = Path.home() / ".local" / "bin" / bin_name
+        if fallback.is_file() and (IS_WINDOWS or os.access(fallback, os.X_OK)):
             return str(fallback)
         return None
 
@@ -311,15 +314,16 @@ class TunnelManager:
     def _build_command(self, cf_bin: str, cfg: dict[str, Any]) -> list[str]:
         entry = cfg.get("entry")
         local_url = f"http://127.0.0.1:{self.mcp_port}"
+        prefix = [sys.executable, cf_bin] if (IS_WINDOWS and cf_bin.lower().endswith(".py")) else [cf_bin]
         if entry == "quick":
-            return [cf_bin, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", local_url]
+            return [*prefix, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", local_url]
         if entry == "named":
             name = str(cfg.get("tunnel_name") or "").strip()
             if not SAFE_TUNNEL_NAME_RE.match(name):
                 raise AuthConfigError("固定隧道名称仅支持字母、数字、点、下划线和短横线")
             cred = str(Path(cfg.get("credentials_file") or "").expanduser())
             return [
-                cf_bin,
+                *prefix,
                 "tunnel",
                 "--no-autoupdate",
                 "--protocol",
@@ -380,9 +384,11 @@ class TunnelManager:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
             env=child_env,
-            start_new_session=True,
+            **popen_group_kwargs(),
         )
         with self._lock:
             if self._stop_requested:
@@ -522,7 +528,7 @@ class TunnelManager:
             with self._lock:
                 if self._process is process:
                     self._process = None
-                    if not self._stop_requested and code not in (None, 0, -signal.SIGTERM, -signal.SIGKILL):
+                    if not self._stop_requested and code is not None and code not in normal_termination_codes():
                         msg, _ = self._summarize_startup_error(list(self._logs), code)
                         self._last_error = msg
                     self.events.publish({"type": "tunnel", "tunnel": self.status()})
@@ -531,29 +537,7 @@ class TunnelManager:
     def _terminate_process(process: subprocess.Popen[str] | None) -> None:
         if process is None:
             return
-        if process.poll() is None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except OSError:
-                try:
-                    process.terminate()
-                except OSError:
-                    pass
-            deadline = time.monotonic() + 2.0
-            while process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except OSError:
-                    try:
-                        process.kill()
-                    except OSError:
-                        pass
-                try:
-                    process.wait(timeout=1.0)
-                except subprocess.TimeoutExpired:
-                    pass
+        terminate_process_tree(process, force=False, wait_timeout=2.0)
         if process.stdout is not None:
             try:
                 process.stdout.close()

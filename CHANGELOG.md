@@ -5,6 +5,18 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [v1.1.0] - 2026-12-16
+
+### Added & Improved / 新增与重构
+- **Cross-Platform Core (`macOS` + `Windows` + `Linux` Web Console)**: Extracted `core/platform_compat.py` to replace POSIX-only process-group kills (`os.killpg`), `pwd` lookups, `chmod` assumptions, and `osascript` folder dialogs with unified cross-platform implementations (`PowerShell`/`cmd`, `taskkill /T /F`, `getpass.getuser()`, Windows Forms native dialogs, and non-sandbox graceful fallback).
+  新增跨平台底层适配层 `core/platform_compat.py`：统一替换 macOS 专属的进程组强杀、`pwd`、`chmod`、`osascript` 弹窗与 `sandbox-exec` 强依赖；Windows 与 Linux 可直接运行本机终端与完整网页控制台。
+- **Windows Desktop Launcher & Automated Dual-Platform CI/Release**: Added `app/win_launcher.py` (standalone Edge/Chrome app window + system tray controls), `scripts/build_windows.ps1` (PyInstaller packaging), and `.github/workflows/ci.yml` & `release.yml` for automated testing and building both `macOS` and `Windows-x64` packages on every release.
+  新增 Windows 零配置桌面启动器 `app/win_launcher.py`（独立应用窗 + 系统托盘菜单）与 `scripts/build_windows.ps1` 打包脚本，并接入 GitHub Actions 双平台自动化测试与自动发版流水线。
+- **Sidebar Footer Version Badge & GitHub Link**: Displayed the live `GeminiMate` version and a one-click GitHub repository button at the bottom-left of the sidebar, plus platform detection in **Runtime Health** and macOS-only labeling for sandbox toggles on other OSes.
+  在控制台左下角新增软件版本号显示与 GitHub 仓库一键跳转按钮，运行环境新增系统平台检测，非 macOS 系统自动标注沙盒开关为「仅 macOS 支持」。
+
+---
+
 ## [v1.0.5] - 2026-12-16
 
 ### Added & Improved / 新增与重构

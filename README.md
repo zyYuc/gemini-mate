@@ -1,7 +1,7 @@
 # GeminiMate
 
-[![Version](https://img.shields.io/badge/release-v1.0.5-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#quick-start)
+[![Version](https://img.shields.io/badge/release-v1.1.0-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Platform](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Web-1.1.0-1D1D1F.svg)](#quick-start)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Stdlib%20Zero--Deps-34C759.svg)](#architecture)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
@@ -62,9 +62,9 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 
 ## Quick Start
 
-### Option 1: Download Prebuilt App (Recommended)
+### Option 1: macOS Prebuilt App (Recommended)
 
-1. Download `GeminiMate-v1.0.5-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.1.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` into `~/Applications` or `/Applications`.
 3. Because open-source builds are ad-hoc signed (not notarized with a paid Apple Developer ID), clear the macOS quarantine attribute once before opening:
    ```bash
@@ -72,13 +72,27 @@ Deep technical details, security boundaries, and local APIs are documented in [A
    open ~/Applications/GeminiMate.app
    ```
 
-### Option 2: Build & Install from Source
+### Option 2: Windows Prebuilt Package (Zero Python Required)
 
-Requires **macOS 13.0+**, **Xcode Command Line Tools** (`swiftc`), and **Python 3.10+**:
+1. Download `GeminiMate-v1.1.0-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it to any folder.
+2. Double-click `GeminiMate.exe` to start the local MCP server (`127.0.0.1:28890/mcp`) and automatically open the browser console (`http://127.0.0.1:8890/`), with a system tray icon for quick Read-Only / Halt / Quit controls.
+   - *First-run Windows SmartScreen prompt*: because open-source builds are unsigned, click **More info → Run anyway** once.
+   - *Sandbox note*: macOS `sandbox-exec` is unavailable on Windows; shell commands run directly via PowerShell/cmd while still guarded by workspace boundaries, secret hiding, and approval modes.
+
+### Option 3: Local Web Console / Build from Source (macOS, Windows & Linux)
+
+Run the web console directly on any OS with **Python 3.10+**:
 
 ```bash
 git clone https://github.com/zyYuc/gemini-mate.git
 cd gemini-mate
+python3 -m core --http
+# Open http://127.0.0.1:8890/ in your browser
+```
+
+To build native macOS `.app` (requires Xcode Command Line Tools):
+
+```bash
 bash scripts/build_app.sh --install
 open ~/Applications/GeminiMate.app
 ```

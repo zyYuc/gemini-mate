@@ -21,29 +21,39 @@
 
 ### 1.1 运行要求
 
-- **操作系统**：macOS 13.0（Ventura）或更高版本（Apple Silicon 与 Intel 均支持）
-- **Python**：系统或 Homebrew 已装有 Python 3.10 或更高版本（仅首次准备隔离虚拟环境时使用）
-- **公网隧道（可选）**：仅在需要把本地工具暴露给**网页版 AI**时，才需 `cloudflared`（推荐 `brew install cloudflared`）
+- **macOS**：macOS 13.0（Ventura）或更高版本（Apple Silicon 与 Intel 均支持）
+- **Windows**：Windows 10 / 11（64 位），下载独立安装包后无需安装 Python 即可双击使用
+- **通用网页版 / Linux**：Python 3.10+（一行命令 `python3 -m core --http`，浏览器访问 `http://127.0.0.1:8890/`）
+- **公网隧道（可选）**：仅在需要把本地工具暴露给**网页版 AI**时，才需 `cloudflared`
 
 ### 1.2 安装方式
 
-#### 方式 A：下载免编译安装包（推荐）
+#### 方式 A：macOS 免编译安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.5-macOS.zip`。
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
-4. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
+3. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
    ```bash
    xattr -cr ~/Applications/GeminiMate.app
    open ~/Applications/GeminiMate.app
    ```
 
-#### 方式 B：从源码本地编译安装
+#### 方式 B：Windows 独立桌面版（免装 Python）
 
-需预先安装 Xcode Command Line Tools（系统未装时运行 `xcode-select --install`）：
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-Windows-x64.zip`，完整解压到任意目录。
+2. 双击运行 **`GeminiMate.exe`**：
+   - 因开源打包未购买付费数字签名，首次打开若弹出 Windows SmartScreen 提示，点 **「更多信息 → 仍要运行」** 即可。
+   - 程序会自动拉起 `127.0.0.1:28890/mcp` 服务并优先以无地址栏独立应用窗打开 `http://127.0.0.1:8890/`，同时在右下角系统托盘常驻「只读保护 / 急停 / 退出」快捷菜单。
+   - 由于 Windows 没有 macOS 的 `sandbox-exec` 沙盒，“权限和安全”页面中的沙盒开关会标注「仅 macOS 支持」，本地命令经由 PowerShell / cmd 执行，仍受目录边界、凭据过滤和审批模式保护。
+
+#### 方式 C：通用本地网页版或从源码运行（全平台）
 
 ```bash
 git clone https://github.com/zyYuc/gemini-mate.git
 cd gemini-mate
+# macOS / Windows / Linux 直接起网页控制台：
+python3 -m core --http
+# 或在 macOS 编译原生 .app（需 Xcode Command Line Tools）：
 bash scripts/build_app.sh --install
 open ~/Applications/GeminiMate.app
 ```

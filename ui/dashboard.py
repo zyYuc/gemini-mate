@@ -89,7 +89,12 @@ body.native-mac .topbar button,body.native-mac .topbar select{-webkit-app-region
   width:222px;flex-shrink:0;border-right:1px solid var(--divider);
   background:var(--glass-sidebar);
   -webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
-  padding:14px 10px;overflow-y:auto;
+  padding:14px 10px 10px;display:flex;flex-direction:column;overflow:hidden;
+}
+.sidebar-nav{flex:1;min-height:0;overflow-y:auto}
+.sidebar-footer{
+  flex-shrink:0;margin-top:8px;padding:10px 6px 2px;border-top:1px solid var(--divider);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
 .nav-group{margin-bottom:16px}
 .nav-group-title{font-size:11px;font-weight:700;color:var(--ink-muted);padding:0 10px 5px;letter-spacing:.03em;opacity:.85}
@@ -578,6 +583,7 @@ const ICONS = {
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
   localDevice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
   publicArrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="8 7 17 7 17 16"/></svg>',
+  github: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
 };
 
@@ -776,10 +782,19 @@ function renderChrome(){
   });
 
   const side = $("#sidebar");
-  side.innerHTML = GROUPS.map(grp => `<div class="nav-group"><div class="nav-group-title">${esc(t(grp.title))}</div>` +
+  const ver = (STATE.data && STATE.data.version) || "";
+  const repoUrl = (STATE.data && STATE.data.repo_url) || "";
+  const navHtml = GROUPS.map(grp => `<div class="nav-group"><div class="nav-group-title">${esc(t(grp.title))}</div>` +
     grp.items.map(([id, key]) => `<button type="button" class="nav-btn ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("") +
     `</div>`).join("");
+  const footerHtml = `<div class="sidebar-footer">` +
+    `<span class="badge mono" id="sidebarVersion">${ver ? "v" + esc(ver) : "GeminiMate"}</span>` +
+    `<button type="button" class="btn sm" id="btnRepoGithub" title="${esc(t("sidebar_github_tip"))}" aria-label="${esc(t("sidebar_github_tip"))}" ${repoUrl ? "" : "disabled"}>${ICONS.github}<span>GitHub</span></button>` +
+    `</div>`;
+  side.innerHTML = `<div class="sidebar-nav">${navHtml}</div>${footerHtml}`;
   side.querySelectorAll("[data-sec]").forEach(btn => { btn.onclick = () => switchSection(btn.dataset.sec); });
+  const ghBtn = $("#btnRepoGithub");
+  if(ghBtn){ ghBtn.onclick = () => { const u = STATE.data && STATE.data.repo_url; if(u) openExternalUrl(u); }; }
 
   const mag = $("#magTabs");
   mag.innerHTML = MAG_TABS.map(([id, key]) => `<button type="button" class="mag-tab ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("");
@@ -1462,14 +1477,16 @@ function renderQuickControls(){
   const panel = $("#mainPanel");
   const g = (STATE.data && STATE.data.guard) || {};
   const rules = normalizedRules(g);
+  const rt = (STATE.data && STATE.data.runtime) || {};
+  const hasSandbox = rt.sandbox_available !== false;
   const presetId = matchPermPreset(g);
   const ws = (STATE.data && STATE.data.workspace) || {};
   const tn = (STATE.data && STATE.data.tunnel) || {};
   panel.innerHTML = secHeader("tab_quick") +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_presets"))}</div><div class="seg">${PERM_PRESETS.map(p => `<button type="button" class="${presetId===p.id?"on":""}" data-ppreset="${p.id}">${esc(t(p.key))}</button>`).join("")}</div></div>` +
     `<div class="row"><div class="row-title">${esc(t("quick_perm"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
-    `<div class="row"><span>${esc(t("perm_sandbox"))}</span>${switchControl("qSandbox", rules.sandbox_enabled, "")}</div>` +
-    `<div class="row"><span>${esc(t("perm_network"))}${!rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</span>${switchControl("qNetwork", !rules.sandbox_enabled || rules.allow_network, !rules.sandbox_enabled ? "disabled" : "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_sandbox"))}${!hasSandbox ? ` <span class="badge">${esc(t("perm_sandbox_macos_only"))}</span>` : ""}</span>${switchControl("qSandbox", hasSandbox && rules.sandbox_enabled, !hasSandbox ? "disabled" : "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_network"))}${!hasSandbox || !rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</span>${switchControl("qNetwork", !hasSandbox || !rules.sandbox_enabled || rules.allow_network, !hasSandbox || !rules.sandbox_enabled ? "disabled" : "")}</div>` +
     `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("qRestrictWs", rules.restrict_workspace, "")}</div>` +
     `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("qHideSec", rules.hide_secrets, "")}</div></div>` +
     `<div class="card"><div class="row"><div><div class="row-title">${esc(t("quick_workspace"))}</div><div class="row-sub mono">${esc(ws.root || t("ws_unset"))}</div></div><button type="button" class="btn sm" id="qPickWs">${ICONS.folder}<span>${esc(t("ws_choose"))}</span></button></div></div>` +
@@ -1515,6 +1532,8 @@ function renderPermissions(){
   const panel = $("#mainPanel");
   const g = (STATE.data && STATE.data.guard) || {};
   const rules = normalizedRules(g);
+  const rt = (STATE.data && STATE.data.runtime) || {};
+  const hasSandbox = rt.sandbox_available !== false;
   const presetId = matchPermPreset(g);
   const pv = (STATE.data && STATE.data.permissions_preview) || {};
   const pvTools = pv.tools || {};
@@ -1530,8 +1549,8 @@ function renderPermissions(){
     `</div></div>` +
     `<div class="row"><div><div class="row-title">${esc(t("perm_mode"))}</div><div class="row-sub">${esc(t("perm_mode_desc"))}</div></div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div></div>` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_lines"))}</div><div></div></div>` +
-    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_sandbox"))}</div><div class="row-sub">${esc(t("perm_sandbox_desc"))}</div></div>${switchControl("chkSandbox", rules.sandbox_enabled, "")}</div>` +
-    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_network"))}${!rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</div><div class="row-sub">${esc(t("perm_network_desc"))}</div></div>${switchControl("chkNetwork", !rules.sandbox_enabled || rules.allow_network, !rules.sandbox_enabled ? "disabled" : "")}</div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_sandbox"))}${!hasSandbox ? ` <span class="badge">${esc(t("perm_sandbox_macos_only"))}</span>` : ""}</div><div class="row-sub">${esc(t("perm_sandbox_desc"))}</div></div>${switchControl("chkSandbox", hasSandbox && rules.sandbox_enabled, !hasSandbox ? "disabled" : "")}</div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_network"))}${!hasSandbox || !rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</div><div class="row-sub">${esc(t("perm_network_desc"))}</div></div>${switchControl("chkNetwork", !hasSandbox || !rules.sandbox_enabled || rules.allow_network, !hasSandbox || !rules.sandbox_enabled ? "disabled" : "")}</div>` +
     `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_restrict_ws"))}</div><div class="row-sub">${esc(t("perm_restrict_ws_desc"))}</div></div>${switchControl("chkRestrictWs", rules.restrict_workspace, "")}</div>` +
     `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_hide_sec"))}</div><div class="row-sub">${esc(t("perm_hide_sec_desc"))}</div></div>${switchControl("chkHideSec", rules.hide_secrets, "")}</div></div>` +
     `<div class="card card-pad"><div class="row-title">${esc(t("perm_preview_title"))}</div><div class="row-sub" style="margin-bottom:8px">${esc(t("perm_preview_sub"))}</div>` +
@@ -2511,9 +2530,10 @@ function renderPreferences(){
     [["auto_start_core","pref_autostart"],["close_to_tray","pref_tray"],["magnetic_dock","pref_magnetic"]].map(([k,lbl]) => `<div class="row"><span>${esc(t(lbl))}</span>${switchControl("", prefs[k]!==false, `data-pref="${k}"`)}</div>`).join("") +
     `</div>` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_runtime"))}</div><button type="button" class="btn sm" id="btnDiag">${esc(t("pref_diag"))}</button></div>` +
+    `<div class="row"><span class="row-sub">${esc(t("pref_platform"))} ${esc(rt.platform||"")}</span><span class="badge ok">OK</span></div>` +
     `<div class="row"><span class="row-sub">Python ${esc(rt.python_version||"")}</span><span class="badge ok">OK</span></div>` +
     `<div class="row"><span class="row-sub">cloudflared</span><span class="badge ${rt.cloudflared_available?"ok":"warn"}">${rt.cloudflared_available?"OK":"Missing"}</span></div>` +
-    `<div class="row"><span class="row-sub">sandbox-exec</span><span class="badge ${rt.sandbox_available?"ok":"warn"}">${rt.sandbox_available?"OK":"Missing"}</span></div>` +
+    `<div class="row"><span class="row-sub">sandbox-exec</span><span class="badge ${rt.sandbox_available?"ok":""}">${rt.sandbox_available?"OK":esc(t("perm_sandbox_macos_only"))}</span></div>` +
     `<div class="row"><span class="row-sub mono">${esc(rt.data_root||"")}</span></div></div>`;
 
   panel.querySelectorAll("[data-lang]").forEach(b => {

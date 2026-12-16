@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from .platform_compat import safe_chmod
 from .storage import data_root
 
 
@@ -38,7 +39,7 @@ class Ledger:
         with self._lock, self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             handle.flush()
-        self.path.chmod(0o600)
+        safe_chmod(self.path, 0o600)
         return item
 
     def events(self, limit: int = 1000, query: str = "", category: str = "all") -> list[dict[str, Any]]:

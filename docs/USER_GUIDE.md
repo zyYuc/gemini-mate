@@ -21,15 +21,16 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 ### 1.1 System Requirements
 
-- **OS**: macOS 13.0 (Ventura) or later (Apple Silicon & Intel supported)
-- **Python**: Python 3.10+ (used once to bootstrap an isolated runtime venv)
-- **Public Tunneling (Optional)**: `cloudflared` (e.g., `brew install cloudflared`), only needed if you connect web-hosted AI clients over HTTPS
+- **macOS**: macOS 13.0 (Ventura) or later (Apple Silicon & Intel supported)
+- **Windows**: Windows 10 / 11 (x64) — standalone `.exe` package requires zero Python setup
+- **Linux / Source / Web Console**: Python 3.10+ (run `python3 -m core --http` and open `http://127.0.0.1:8890/`)
+- **Public Tunneling (Optional)**: `cloudflared`, only needed if you connect web-hosted AI clients over HTTPS
 
 ### 1.2 Installing GeminiMate
 
-#### Option A: Download Prebuilt Release (Recommended)
+#### Option A: macOS Prebuilt Release (Recommended)
 
-1. Download `GeminiMate-v1.0.5-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.1.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
 3. Because open-source releases are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the macOS quarantine attribute once before the first launch:
    ```bash
@@ -37,13 +38,21 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
    open ~/Applications/GeminiMate.app
    ```
 
-#### Option B: Build from Source
+#### Option B: Windows Prebuilt Release (Zero Python Required)
 
-Requires Xcode Command Line Tools (`xcode-select --install` if missing):
+1. Download `GeminiMate-v1.1.0-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it.
+2. Double-click `GeminiMate.exe`. If Windows SmartScreen prompts on first run (unsigned open-source build), click **More info → Run anyway**.
+3. The launcher starts `127.0.0.1:28890/mcp`, opens `http://127.0.0.1:8890/` in a standalone Edge/Chrome app window, and places quick controls in the Windows system tray.
+4. Note that macOS `sandbox-exec` is unavailable on Windows, so the sandbox toggles in **Permissions & Safety** are disabled and labeled `macOS only`; workspace scope, secret hiding, and approval modes continue protecting your machine.
+
+#### Option C: Build or Run from Source (All Platforms)
 
 ```bash
 git clone https://github.com/zyYuc/gemini-mate.git
 cd gemini-mate
+# Run directly as local web console on macOS / Windows / Linux:
+python3 -m core --http
+# Or build native macOS .app (requires Xcode Command Line Tools):
 bash scripts/build_app.sh --install
 open ~/Applications/GeminiMate.app
 ```

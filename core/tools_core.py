@@ -17,6 +17,16 @@ from typing import Any
 
 from .guard import Guard
 from .ledger import Ledger
+from .platform_compat import (
+    IS_MACOS,
+    IS_WINDOWS,
+    kill_process_group,
+    popen_group_kwargs,
+    resolve_shell_argv,
+    safe_chmod,
+    sandbox_supported,
+    terminate_process_tree,
+)
 from .time_machine import TimeMachine
 from .workflow_guide import WorkflowGuide
 from .storage import data_root, load_config
@@ -165,7 +175,8 @@ class CoreTools:
         risky = self.guard.command_is_risky(command)
         self.guard.authorize("bash", command, risky=risky)
         started = time.monotonic()
-        if sandbox_enabled:
+        use_sandbox = sandbox_enabled and (IS_MACOS or sandbox_supported())
+        if use_sandbox:
             with tempfile.TemporaryDirectory(prefix="geminimate-sandbox-") as temporary_directory:
                 scratch = Path(temporary_directory).resolve()
                 sandbox = self._sandbox_command(
@@ -188,16 +199,19 @@ class CoreTools:
                 output, return_code = self._run_bash_subprocess(sandbox, root, env, timeout)
         else:
             env = os.environ.copy()
-            base_bins = [
-                path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-                if Path(path).exists()
-            ]
-            existing_bins = [item for item in env.get("PATH", "").split(os.pathsep) if item]
-            merged_bins = list(dict.fromkeys([*base_bins, *existing_bins]))
-            env["PATH"] = os.pathsep.join(merged_bins)
+            if not IS_WINDOWS:
+                base_bins = [
+                    path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                    if Path(path).exists()
+                ]
+                existing_bins = [item for item in env.get("PATH", "").split(os.pathsep) if item]
+                merged_bins = list(dict.fromkeys([*base_bins, *existing_bins]))
+                env["PATH"] = os.pathsep.join(merged_bins)
+                env.setdefault("LANG", "en_US.UTF-8")
+            else:
+                env.setdefault("PYTHONIOENCODING", "utf-8")
             env["PWD"] = str(root)
-            env.setdefault("LANG", "en_US.UTF-8")
-            output, return_code = self._run_bash_subprocess(["/bin/bash", "-c", command], root, env, timeout)
+            output, return_code = self._run_bash_subprocess(resolve_shell_argv(command), root, env, timeout)
         duration = int((time.monotonic() - started) * 1000)
         lines = output.splitlines()
         configured_limit = int(settings.get("log_fold_lines", DEFAULT_OUTPUT_LINES) or DEFAULT_OUTPUT_LINES)
@@ -208,7 +222,7 @@ class CoreTools:
             log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             full_log_path = log_dir / f"bash-{int(time.time())}-{os.getpid()}-{os.urandom(4).hex()}.log"
             full_log_path.write_text(output, encoding="utf-8")
-            full_log_path.chmod(0o600)
+            safe_chmod(full_log_path, 0o600)
             full_log = str(full_log_path)
             output = "\n".join(
                 lines[: output_limit // 2]
@@ -223,21 +237,20 @@ class CoreTools:
             argv,
             cwd=root,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=env,
-            start_new_session=True,
+            **popen_group_kwargs(),
         )
         self.guard.register_process(process)
         try:
             output, _ = process.communicate(timeout=timeout)
             output = output or ""
-            return_code = process.returncode
+            return_code = int(process.returncode or 0)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            terminate_process_tree(process, force=True)
             output, _ = process.communicate()
             output = (output or "") + f"\n命令超过 {timeout} 秒，已结束等待。"
             return_code = 124
@@ -332,10 +345,7 @@ class CoreTools:
 
     @staticmethod
     def _terminate_remaining_group(process_id: int) -> None:
-        try:
-            os.killpg(process_id, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill_process_group(process_id)
 
     @staticmethod
     def _atomic_write(target: Path, content: bytes) -> None:
@@ -351,7 +361,7 @@ class CoreTools:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-            temporary.chmod(file_mode)
+            safe_chmod(temporary, file_mode)
             os.replace(temporary, target)
         finally:
             try:
