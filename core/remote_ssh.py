@@ -8,6 +8,7 @@ import os
 import pwd
 import re
 import shlex
+import signal
 import subprocess
 import tempfile
 import threading
@@ -395,6 +396,41 @@ class RemoteSshManager:
         argv.extend([str(spec["target"]), remote_command])
         return argv
 
+    def _execute_ssh_popen(
+        self,
+        argv: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        timeout: int = 20,
+    ) -> subprocess.CompletedProcess[str]:
+        process = subprocess.Popen(
+            argv,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.guard.register_process(process)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(argv, int(process.returncode or 0), stdout or "", stderr or "")
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (OSError, AttributeError):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            stdout, stderr = process.communicate()
+            msg = f"远程命令超过 {timeout} 秒，已结束等待。"
+            combined_err = f"{(stderr or '').rstrip()}\n{msg}".lstrip() if stderr else msg
+            return subprocess.CompletedProcess(argv, 124, stdout or "", combined_err)
+        finally:
+            self.guard.unregister_process(process)
+
     def _run_ssh_process(
         self,
         spec: dict[str, Any],
@@ -410,7 +446,7 @@ class RemoteSshManager:
         secret = sec.get("password", "") if auth_type == "password" else sec.get("passphrase", "")
         if not secret:
             argv = self._build_ssh_argv(spec, remote_command, batch_mode=True, connect_timeout=connect_timeout)
-            return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+            return self._execute_ssh_popen(argv, timeout=timeout)
 
         argv = self._build_ssh_argv(spec, remote_command, batch_mode=False, connect_timeout=connect_timeout)
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -422,16 +458,7 @@ class RemoteSshManager:
             env["SSH_ASKPASS_REQUIRE"] = "force"
             env["DISPLAY"] = env.get("DISPLAY") or "geminimate:0"
             env["GEMINIMATE_SSH_SECRET"] = secret
-            return subprocess.run(
-                argv,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                start_new_session=True,
-                check=False,
-            )
+            return self._execute_ssh_popen(argv, env=env, timeout=timeout)
 
     def run_command(self, alias: str, command: str, timeout: int = 20) -> dict[str, Any]:
         spec = self.get_host(alias)

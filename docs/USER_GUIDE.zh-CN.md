@@ -29,7 +29,7 @@
 
 #### 方式 A：下载免编译安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.4-macOS.zip`。
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.5-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
 4. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
    ```bash

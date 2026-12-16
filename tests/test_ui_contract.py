@@ -47,6 +47,8 @@ class UiContractTests(unittest.TestCase):
             ".lamp-dot.online", ".lamp-dot.offline", "btnSkillsHelp", "btnMcpsHelp",
             "btn-hero", "is-disabled", "tunnelTutorialCard", "latency-pill",
             "localAccessCard", "publicAccessCard", "btnCopyLocalUrl", "btnCopyPubUrl", "btnCheckPub",
+            "chkSandbox", "chkNetwork", "chkRestrictWs", "chkHideSec",
+            "qSandbox", "qNetwork", "PERM_PRESETS", "permissions_preview", "remote_direct_tip",
         ):
             self.assertIn(token, html_doc)
         self.assertNotIn("oauth_srv_active", html_doc)

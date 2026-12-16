@@ -29,7 +29,7 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 #### Option A: Download Prebuilt Release (Recommended)
 
-1. Download `GeminiMate-v1.0.4-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.0.5-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
 3. Because open-source releases are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the macOS quarantine attribute once before the first launch:
    ```bash

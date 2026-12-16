@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import secrets
 import sys
 import threading
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Callable
 
 from .application import GeminiMateService
+from .storage import data_root
 
 
 MAX_RPC_BYTES = 2_000_000
@@ -38,6 +43,277 @@ def serve_stdio(service: GeminiMateService) -> None:
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()
+
+
+class StdioHttpBridge:
+    """智能 Stdio->HTTP 桥接器：主内核在线时透明转发并同步热更新，离线时无缝回退进程内服务。"""
+
+    def __init__(
+        self,
+        mcp_port: int = 28890,
+        console_port: int = 8890,
+        *,
+        bridge_url: str | None = None,
+        fallback_factory: Callable[[], GeminiMateService] | None = None,
+        allow_sse_notify: bool = True,
+        stdout: Any = None,
+    ) -> None:
+        self.mcp_port = int(mcp_port)
+        self.console_port = int(console_port)
+        self.bridge_url = bridge_url.rstrip("/") if bridge_url else None
+        self.fallback_factory = fallback_factory
+        self.allow_sse_notify = allow_sse_notify
+        self.stdout = stdout if stdout is not None else sys.stdout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._write_lock = threading.Lock()
+        self._state_lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._session_id: str | None = None
+        self._init_message: dict[str, Any] | None = None
+        self._initialized_notified = False
+        self._fallback_service: GeminiMateService | None = None
+        self._use_http: bool | None = None
+        self._last_probe_at = 0.0
+        self._sse_started = False
+
+    def _mcp_endpoint(self) -> str:
+        if self.bridge_url:
+            return self.bridge_url
+        return f"http://127.0.0.1:{self.mcp_port}/mcp"
+
+    def _console_base(self) -> str:
+        return f"http://127.0.0.1:{self.console_port}"
+
+    def _write_message(self, payload: dict[str, Any]) -> None:
+        line = json.dumps(payload, ensure_ascii=False) + "\n"
+        with self._write_lock:
+            self.stdout.write(line)
+            self.stdout.flush()
+
+    def _get_fallback(self) -> GeminiMateService:
+        with self._state_lock:
+            if self._fallback_service is None:
+                if self.fallback_factory is not None:
+                    self._fallback_service = self.fallback_factory()
+                else:
+                    self._fallback_service = GeminiMateService(None, mcp_port=self.mcp_port, console_port=self.console_port)
+            return self._fallback_service
+
+    def probe_live_core(self) -> bool:
+        self._last_probe_at = time.monotonic()
+        if self.bridge_url:
+            try:
+                parsed = urllib.parse.urlsplit(self.bridge_url)
+                card_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "/.well-known/mcp/server-card.json", "", ""))
+                req = urllib.request.Request(card_url, method="GET")
+                with self._opener.open(req, timeout=1.0) as resp:
+                    return resp.status == 200
+            except Exception:
+                return False
+        try:
+            req = urllib.request.Request(f"{self._console_base()}/api/state", method="GET")
+            with self._opener.open(req, timeout=1.0) as resp:
+                if resp.status != 200:
+                    return False
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if not payload.get("ok"):
+                return False
+            remote_root = str(payload.get("runtime", {}).get("data_root") or "")
+            return remote_root == str(data_root())
+        except Exception:
+            return False
+
+    def _ensure_sse_listener(self) -> None:
+        if not self.allow_sse_notify or self.bridge_url:
+            return
+        with self._state_lock:
+            if self._sse_started:
+                return
+            self._sse_started = True
+        thread = threading.Thread(target=self._sse_loop, name="geminimate-stdio-sse", daemon=True)
+        thread.start()
+
+    def _sse_loop(self) -> None:
+        while not self._stop_event.is_set():
+            if not self._use_http:
+                if self._stop_event.wait(2.0):
+                    break
+                continue
+            resp = None
+            try:
+                req = urllib.request.Request(f"{self._console_base()}/api/events/stream", headers={"Accept": "text/event-stream"}, method="GET")
+                resp = self._opener.open(req, timeout=20.0)
+                event_name = ""
+                while not self._stop_event.is_set():
+                    raw = resp.readline()
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if line.startswith("event:"):
+                        event_name = line[6:].strip()
+                    elif line == "":
+                        if event_name in {"control", "tools_changed"}:
+                            self._write_message({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+                        event_name = ""
+            except Exception:
+                pass
+            finally:
+                if resp is not None:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+            if self._stop_event.wait(1.5):
+                break
+
+    def _local_auth_override(self, endpoint: str) -> tuple[str, dict[str, str]] | None:
+        try:
+            from .auth_gateway import AuthGateway
+
+            gateway = AuthGateway()
+            cfg = gateway.tunnel_config()
+            sec = gateway._ensure_secrets()
+            auth = cfg.get("auth", "url-token")
+            if auth == "url-token" and sec.get("url_token"):
+                parsed = urllib.parse.urlsplit(endpoint)
+                authed = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, f"/mcp/{sec['url_token']}", "", ""))
+                return authed, {}
+            if auth == "bearer" and sec.get("bearer_token"):
+                return endpoint, {"Authorization": f"Bearer {sec['bearer_token']}"}
+        except Exception:
+            return None
+        return None
+
+    def _post_http(self, message: dict[str, Any], *, timeout: float = 7300.0) -> tuple[int, dict[str, str], bytes]:
+        endpoint = self._mcp_endpoint()
+        payload = json.dumps(message, ensure_ascii=False).encode("utf-8")
+
+        def _send_once(target_url: str, extra_headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+            headers: dict[str, str] = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                **extra_headers,
+            }
+            if self._session_id:
+                headers["Mcp-Session-Id"] = self._session_id
+            req = urllib.request.Request(target_url, data=payload, headers=headers, method="POST")
+            try:
+                with self._opener.open(req, timeout=timeout) as resp:
+                    resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                    return resp.status, resp_headers, resp.read()
+            except urllib.error.HTTPError as err:
+                body = err.read()
+                resp_headers = {k.lower(): v for k, v in err.headers.items()} if err.headers else {}
+                err.close()
+                return err.code, resp_headers, body
+
+        status, resp_headers, body = _send_once(endpoint, {})
+        if status in {401, 403}:
+            override = self._local_auth_override(endpoint)
+            if override is not None:
+                alt_url, alt_headers = override
+                status, resp_headers, body = _send_once(alt_url, alt_headers)
+        if resp_headers.get("mcp-session-id"):
+            self._session_id = resp_headers["mcp-session-id"]
+        return status, resp_headers, body
+
+    def _replay_session_if_needed(self) -> None:
+        if self._init_message is None:
+            return
+        self._session_id = None
+        try:
+            init_copy = dict(self._init_message)
+            status, _, _ = self._post_http(init_copy, timeout=5.0)
+            if status == 200 and self._initialized_notified:
+                self._post_http({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, timeout=5.0)
+                if self.allow_sse_notify:
+                    self._write_message({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        except Exception:
+            pass
+
+    def handle_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        method = message.get("method")
+        if method == "initialize":
+            self._init_message = dict(message)
+        elif method == "notifications/initialized":
+            self._initialized_notified = True
+
+        with self._state_lock:
+            now = time.monotonic()
+            if self._use_http is None:
+                self._use_http = self.probe_live_core()
+            elif not self._use_http and (now - self._last_probe_at) >= 5.0:
+                if self.probe_live_core():
+                    self._use_http = True
+                    self._replay_session_if_needed()
+
+        if self._use_http:
+            for attempt in range(2):
+                try:
+                    status, _, body = self._post_http(message)
+                    if status == 202 or not body:
+                        if method == "initialize":
+                            self._ensure_sse_listener()
+                        return None
+                    if status == 200:
+                        if method == "initialize":
+                            self._ensure_sse_listener()
+                        return json.loads(body.decode("utf-8"))
+                    break
+                except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError):
+                    if attempt == 0 and self.probe_live_core():
+                        self._replay_session_if_needed()
+                        time.sleep(0.25)
+                        continue
+                    with self._state_lock:
+                        self._use_http = False
+                    break
+
+        fallback = self._get_fallback()
+        if method != "initialize" and self._init_message is not None and not getattr(fallback, "_bridge_inited", False):
+            fallback.handle_jsonrpc(dict(self._init_message))
+            setattr(fallback, "_bridge_inited", True)
+        return fallback.handle_jsonrpc(message)
+
+    def close(self) -> None:
+        self._stop_event.set()
+        with self._state_lock:
+            if self._fallback_service is not None:
+                self._fallback_service.shutdown()
+                self._fallback_service = None
+
+
+def serve_stdio_bridge(
+    mcp_port: int = 28890,
+    console_port: int = 8890,
+    *,
+    bridge_url: str | None = None,
+    fallback_factory: Callable[[], GeminiMateService] | None = None,
+    allow_sse_notify: bool = True,
+) -> None:
+    bridge = StdioHttpBridge(
+        mcp_port=mcp_port,
+        console_port=console_port,
+        bridge_url=bridge_url,
+        fallback_factory=fallback_factory,
+        allow_sse_notify=allow_sse_notify,
+    )
+    try:
+        for line in sys.stdin:
+            try:
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    response = GeminiMateService._error(None, -32600, "JSON-RPC 消息必须是对象")
+                else:
+                    response = bridge.handle_message(message)
+            except json.JSONDecodeError as error:
+                response = GeminiMateService._error(None, -32700, f"JSON 格式错误：{error.msg}")
+            except Exception as error:
+                response = GeminiMateService._error(None, -32603, str(error))
+            if response is not None:
+                bridge._write_message(response)
+    finally:
+        bridge.close()
 
 
 def make_http_handler(service: GeminiMateService):
@@ -89,8 +365,45 @@ def make_http_handler(service: GeminiMateService):
                 headers["WWW-Authenticate"] = service.auth.www_authenticate_header(self._base_url())
             self._send_json(code, {"error": message}, extra_headers=headers)
 
+        def _read_chunked_body(self, limit: int) -> bytes:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                size_line = self.rfile.readline(65536)
+                if not size_line or not size_line.endswith(b"\n"):
+                    raise RequestBodyError(400, "chunked 请求体格式错误")
+                raw_size = size_line.strip().split(b";", 1)[0]
+                try:
+                    chunk_size = int(raw_size, 16)
+                except ValueError as error:
+                    raise RequestBodyError(400, "无效的 chunk 长度") from error
+                if chunk_size < 0:
+                    raise RequestBodyError(400, "无效的 chunk 长度")
+                if chunk_size == 0:
+                    while True:
+                        trailer = self.rfile.readline(65536)
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                if total + chunk_size > limit:
+                    raise RequestBodyError(413, "请求体超过大小限制")
+                chunk = self.rfile.read(chunk_size)
+                if len(chunk) != chunk_size:
+                    raise RequestBodyError(400, "chunk 数据不完整")
+                eol = self.rfile.readline(4)
+                if eol not in (b"\r\n", b"\n"):
+                    raise RequestBodyError(400, "chunk 结束符格式错误")
+                chunks.append(chunk)
+                total += chunk_size
+            if total == 0:
+                raise RequestBodyError(400, "请求体不能为空")
+            return b"".join(chunks)
+
         def _read_body(self, limit: int) -> bytes:
-            if self.headers.get("Transfer-Encoding"):
+            transfer_encoding = (self.headers.get("Transfer-Encoding") or "").strip().lower()
+            if transfer_encoding:
+                if transfer_encoding == "chunked":
+                    return self._read_chunked_body(limit)
                 raise RequestBodyError(411, "请求必须提供 Content-Length")
             content_length = self.headers.get("Content-Length")
             if content_length is None:
@@ -140,11 +453,17 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.0.4",
+                "version": "1.0.5",
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,
             }
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Allow", "POST, GET, DELETE, OPTIONS")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
 
         def do_HEAD(self):
             self._handle_get(head_only=True)

@@ -90,6 +90,7 @@ def build_console_state(service: GeminiMateService) -> dict[str, Any]:
         "mcp_port": service.mcp_port,
         "console_port": service.console_port,
         "guard": guard_state,
+        "permissions_preview": service.permissions_preview(),
         "workspace": workspace_state,
         "tasks": service.workflow.workspace_task_files(),
         "agent_rules": service.workflow.read_rules(),
@@ -346,10 +347,12 @@ def make_console_handler(service: GeminiMateService):
                         mode=body.get("mode"),
                         read_only=body.get("read_only"),
                         halt=body.get("halt"),
+                        sandbox_enabled=body.get("sandbox_enabled"),
+                        allow_network=body.get("allow_network"),
                         restrict_workspace=body.get("restrict_workspace"),
                         hide_secrets=body.get("hide_secrets"),
                     )
-                    self._send(200, {"ok": True, "guard": state})
+                    self._send(200, {"ok": True, "guard": state, "permissions_preview": service.permissions_preview()})
                     return
 
                 if route == "/api/control/steer":
@@ -501,6 +504,7 @@ def make_console_handler(service: GeminiMateService):
                         disabled_builtins = set(
                             service.builtins.set_enabled(str(body["builtin_id"]), bool(body.get("enabled", True)))
                         )
+                    service.events.publish({"type": "tools_changed"})
                     self._send(200, {
                         "ok": True,
                         "settings": settings,
@@ -535,6 +539,8 @@ def make_console_handler(service: GeminiMateService):
                         result = {"deleted": service.skills.delete_skill(str(body.get("name") or ""))}
                     else:
                         raise ValueError("不支持的 Skill 操作")
+                    if action in {"toggle", "batch_toggle", "save", "import_folder", "import_github", "delete"}:
+                        service.events.publish({"type": "tools_changed"})
                     self._send(200, {"ok": True, "result": result, "skills": service.skills.list_skills(service.workspace.root)})
                     return
 
@@ -566,6 +572,8 @@ def make_console_handler(service: GeminiMateService):
                         item = {"deleted": service.mcps.delete_server(str(body.get("name") or ""))}
                     else:
                         raise ValueError("不支持的 MCP 操作")
+                    if action in {"upsert", "import_json", "rescan", "toggle", "refresh", "delete", "oauth_logout"}:
+                        service.events.publish({"type": "tools_changed"})
                     self._send(200, {"ok": True, "item": item, "mcps": service.mcps.list_servers()})
                     return
 
@@ -590,6 +598,8 @@ def make_console_handler(service: GeminiMateService):
                         item = {"deleted": service.remote.delete_host(str(body.get("alias") or ""))}
                     else:
                         raise ValueError("不支持的 Remote 操作")
+                    if action in {"upsert", "toggle", "delete"}:
+                        service.events.publish({"type": "tools_changed"})
                     self._send(200, {"ok": True, "item": item, "remote_hosts": service.remote.list_hosts()})
                     return
 

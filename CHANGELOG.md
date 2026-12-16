@@ -5,6 +5,20 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [v1.0.5] - 2026-12-16
+
+### Added & Improved / 新增与重构
+- **Transparent Permission Controls (`sandbox_enabled` & `allow_network`)**: Added explicit **Enable command sandbox (`sandbox-exec`)** and **Allow network access in commands** toggles alongside **Restrict workspace** and **Hide secrets**, plus 3 one-click presets (**Safe Sandbox**, **Daily Dev**, **Full Access**), synced `list_files`/`search_text`/`view_image` secret filtering, and live **MCP Instructions & Tool Descriptions Preview** in the **Permissions & Safety** console.
+  新增 **启用命令系统沙盒（`sandbox-exec`）** 与 **允许命令访问网络** 显式开关（不再有后台隐藏限制），提供 **安全沙盒 / 日常开发 / 完全放行** 三档一键预设，使内置扩展同步遵守隐藏凭据开关，并在控制台实时预览发给 AI 的真实权限说明与动态工具描述。
+- **Top-Level `remote_ssh` Tool**: Exposed enabled Remote SSH hosts as a first-class `remote_ssh` (`list` / `test` / `run`) MCP tool so AI sees and executes remote commands directly without being blocked by local bash sandbox networking or secret-hiding rules (while preserving `extension_hub` `ssh:<alias>` compatibility).
+  将已启用的远程主机直接暴露为顶层 `remote_ssh` 工具（含主机摘要），不再受本地沙盒断网或隐藏私钥规则阻塞，同时保留 `extension_hub` 原有调用兼容。
+- **Smart Stdio-to-HTTP Bridge (`StdioHttpBridge`)**: `--stdio` now automatically bridges to the running `GeminiMate.app` HTTP core (`127.0.0.1:28890/mcp`) when available—unifying activity logs, workspace switches, emergency halt, steering, and pushing `notifications/tools/list_changed` on changes—and seamlessly falls back to an in-process service when offline (use `--standalone` to force isolated mode).
+  将 `--stdio` 升级为智能桥接代理：主内核在线时自动透明转发至本地主进程并实时推送 `notifications/tools/list_changed`，解决 `--stdio` 客户端与桌面伴侣双进程脑裂问题，离线时无缝回退独立兜底。
+- **Reliability & Protocol Fixes**: Added automatic `workspaces.json` hot-reloading across processes, `Guard`-registered SSH subprocess management (supporting instant halt interruption and graceful `exit_code=124` timeouts), and HTTP `Transfer-Encoding: chunked` + `OPTIONS` preflight support. All 69 isolated tests pass.
+  补全跨进程工作区热重载、SSH 命令纳入全局急停管控与超时友好返回（`exit_code=124`）、以及 HTTP `Transfer-Encoding: chunked` 与 `OPTIONS` 预检兼容；全量 69 项隔离单测全部通过。
+
+---
+
 ## [v1.0.4] - 2026-12-15
 
 ### Changed & Added / 改进与新增

@@ -1430,21 +1430,61 @@ function bindTunnelHandlers(panel){
   });
 }
 
+const PERM_PRESETS = [
+  {id:"safe", key:"perm_preset_safe", payload:{mode:"auto", sandbox_enabled:true, allow_network:false, restrict_workspace:true, hide_secrets:true}},
+  {id:"dev", key:"perm_preset_dev", payload:{mode:"bypass", sandbox_enabled:true, allow_network:true, restrict_workspace:true, hide_secrets:true}},
+  {id:"full", key:"perm_preset_full", payload:{mode:"bypass", sandbox_enabled:false, allow_network:true, restrict_workspace:false, hide_secrets:false}},
+];
+
+function normalizedRules(g){
+  const raw = (g && g.security_rules) || {};
+  return {
+    sandbox_enabled: raw.sandbox_enabled !== false,
+    allow_network: !!raw.allow_network,
+    restrict_workspace: raw.restrict_workspace !== false,
+    hide_secrets: raw.hide_secrets !== false,
+  };
+}
+
+function matchPermPreset(g){
+  const rules = normalizedRules(g);
+  const mode = (g && g.mode) || "auto";
+  for(const p of PERM_PRESETS){
+    const pl = p.payload;
+    if(mode === pl.mode && rules.sandbox_enabled === pl.sandbox_enabled && rules.allow_network === pl.allow_network && rules.restrict_workspace === pl.restrict_workspace && rules.hide_secrets === pl.hide_secrets){
+      return p.id;
+    }
+  }
+  return "custom";
+}
+
 function renderQuickControls(){
   const panel = $("#mainPanel");
   const g = (STATE.data && STATE.data.guard) || {};
-  const rules = g.security_rules || {restrict_workspace:true, hide_secrets:true};
+  const rules = normalizedRules(g);
+  const presetId = matchPermPreset(g);
   const ws = (STATE.data && STATE.data.workspace) || {};
   const tn = (STATE.data && STATE.data.tunnel) || {};
   panel.innerHTML = secHeader("tab_quick") +
-    `<div class="card"><div class="row"><div class="row-title">${esc(t("quick_perm"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
-    `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("qRestrictWs", !!rules.restrict_workspace, "")}</div>` +
-    `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("qHideSec", !!rules.hide_secrets, "")}</div></div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_presets"))}</div><div class="seg">${PERM_PRESETS.map(p => `<button type="button" class="${presetId===p.id?"on":""}" data-ppreset="${p.id}">${esc(t(p.key))}</button>`).join("")}</div></div>` +
+    `<div class="row"><div class="row-title">${esc(t("quick_perm"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
+    `<div class="row"><span>${esc(t("perm_sandbox"))}</span>${switchControl("qSandbox", rules.sandbox_enabled, "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_network"))}${!rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</span>${switchControl("qNetwork", !rules.sandbox_enabled || rules.allow_network, !rules.sandbox_enabled ? "disabled" : "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("qRestrictWs", rules.restrict_workspace, "")}</div>` +
+    `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("qHideSec", rules.hide_secrets, "")}</div></div>` +
     `<div class="card"><div class="row"><div><div class="row-title">${esc(t("quick_workspace"))}</div><div class="row-sub mono">${esc(ws.root || t("ws_unset"))}</div></div><button type="button" class="btn sm" id="qPickWs">${ICONS.folder}<span>${esc(t("ws_choose"))}</span></button></div></div>` +
     buildTunnelCardHtml(tn, true) +
     `<div style="display:flex;justify-content:center;padding:4px 0 8px"><button type="button" class="btn sm" id="qOpenFull">${ICONS.expand}<span>${esc(t("open_full"))}</span></button></div>`;
 
+  panel.querySelectorAll("[data-ppreset]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const found = PERM_PRESETS.find(p => p.id === b.dataset.ppreset);
+      if(found){ await postApi("/api/control/mode", found.payload); await refreshAll(); }
+    });
+  });
   panel.querySelectorAll("[data-pmode]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/control/mode", {mode:b.dataset.pmode}); await refreshAll(); }); });
+  $("#qSandbox").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {sandbox_enabled:e.target.checked}); await refreshAll(); });
+  $("#qNetwork").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {allow_network:e.target.checked}); await refreshAll(); });
   $("#qRestrictWs").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {restrict_workspace:e.target.checked}); await refreshAll(); });
   $("#qHideSec").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {hide_secrets:e.target.checked}); await refreshAll(); });
   $("#qPickWs").onclick = () => pickPath("folder", "workspace");
@@ -1474,13 +1514,39 @@ function renderTunnel(){
 function renderPermissions(){
   const panel = $("#mainPanel");
   const g = (STATE.data && STATE.data.guard) || {};
-  const rules = g.security_rules || {restrict_workspace:true, hide_secrets:true};
+  const rules = normalizedRules(g);
+  const presetId = matchPermPreset(g);
+  const pv = (STATE.data && STATE.data.permissions_preview) || {};
+  const pvTools = pv.tools || {};
+  const previewRows = [
+    [t("perm_preview_inst"), pv.instructions || ""],
+    ...Object.entries(pvTools).map(([k, v]) => [k, v]),
+  ].filter(([, v]) => !!v);
+
   panel.innerHTML = secHeader("nav_permissions", "perm_help") +
-    `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_mode"))}</div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div>` +
-    `<div class="row"><div class="row-title">${esc(t("perm_lines"))}</div><div></div></div>` +
-    `<div class="row"><span>${esc(t("perm_restrict_ws"))}</span>${switchControl("chkRestrictWs", !!rules.restrict_workspace, "")}</div>` +
-    `<div class="row"><span>${esc(t("perm_hide_sec"))}</span>${switchControl("chkHideSec", !!rules.hide_secrets, "")}</div></div>`;
+    `<div class="card"><div class="row"><div><div class="row-title">${esc(t("perm_presets"))}</div></div>` +
+    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div class="seg">${PERM_PRESETS.map(p => `<button type="button" class="${presetId===p.id?"on":""}" data-ppreset="${p.id}">${esc(t(p.key))}</button>`).join("")}</div>` +
+    (presetId==="custom" ? `<span class="badge warn">${esc(t("perm_preset_custom"))}</span>` : "") +
+    `</div></div>` +
+    `<div class="row"><div><div class="row-title">${esc(t("perm_mode"))}</div><div class="row-sub">${esc(t("perm_mode_desc"))}</div></div><div class="seg">${[["ask","perm_ask"],["auto","perm_auto"],["bypass","perm_bypass"]].map(([m,k]) => `<button type="button" class="${g.mode===m?"on":""}" data-pmode="${m}">${esc(t(k))}</button>`).join("")}</div></div></div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("perm_lines"))}</div><div></div></div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_sandbox"))}</div><div class="row-sub">${esc(t("perm_sandbox_desc"))}</div></div>${switchControl("chkSandbox", rules.sandbox_enabled, "")}</div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_network"))}${!rules.sandbox_enabled ? ` <span class="badge ok">${esc(t("perm_network_unleashed"))}</span>` : ""}</div><div class="row-sub">${esc(t("perm_network_desc"))}</div></div>${switchControl("chkNetwork", !rules.sandbox_enabled || rules.allow_network, !rules.sandbox_enabled ? "disabled" : "")}</div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_restrict_ws"))}</div><div class="row-sub">${esc(t("perm_restrict_ws_desc"))}</div></div>${switchControl("chkRestrictWs", rules.restrict_workspace, "")}</div>` +
+    `<div class="row"><div style="flex:1;min-width:220px"><div class="row-title">${esc(t("perm_hide_sec"))}</div><div class="row-sub">${esc(t("perm_hide_sec_desc"))}</div></div>${switchControl("chkHideSec", rules.hide_secrets, "")}</div></div>` +
+    `<div class="card card-pad"><div class="row-title">${esc(t("perm_preview_title"))}</div><div class="row-sub" style="margin-bottom:8px">${esc(t("perm_preview_sub"))}</div>` +
+    previewRows.map(([k, v]) => `<div style="margin-top:8px"><div class="row-sub mono" style="font-weight:650">${esc(k)}</div><div class="diff-box">${esc(v)}</div></div>`).join("") +
+    `</div>`;
+
+  panel.querySelectorAll("[data-ppreset]").forEach(b => {
+    b.onclick = () => runAction(b, async () => {
+      const found = PERM_PRESETS.find(p => p.id === b.dataset.ppreset);
+      if(found){ await postApi("/api/control/mode", found.payload); await refreshAll(); }
+    });
+  });
   panel.querySelectorAll("[data-pmode]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/control/mode", {mode:b.dataset.pmode}); await refreshAll(); }); });
+  $("#chkSandbox").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {sandbox_enabled:e.target.checked}); await refreshAll(); });
+  $("#chkNetwork").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {allow_network:e.target.checked}); await refreshAll(); });
   $("#chkRestrictWs").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {restrict_workspace:e.target.checked}); await refreshAll(); });
   $("#chkHideSec").onchange = e => runAction(null, async () => { await postApi("/api/control/mode", {hide_secrets:e.target.checked}); await refreshAll(); });
 }
@@ -2370,6 +2436,7 @@ function renderRemote(){
   }).join("");
 
   panel.innerHTML = secHeader("nav_remote") +
+    `<div class="card card-pad" style="background:var(--accent-soft);border-color:transparent;margin-bottom:12px"><div class="row-sub" style="margin:0;color:var(--ink-primary)">${esc(t("remote_direct_tip"))}</div></div>` +
     `<div class="toolbar-bar">` +
     `<div class="toolbar-group"><span class="pill"><span class="lamp-dot ${onlineCount>0?"online":"disabled"}"></span><span>${esc(t("remote_online_stat"))}: ${onlineCount} / ${enabledCount}</span></span></div>` +
     `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">` +

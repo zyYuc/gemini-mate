@@ -490,7 +490,8 @@ class AuthAndTunnelTests(unittest.TestCase):
 
         for label, headers, body, expected_code in (
             ("missing_length", {"Content-Type": "application/json"}, b"", 411),
-            ("chunked", {"Content-Type": "application/json", "Transfer-Encoding": "chunked"}, b"0\r\n\r\n", 411),
+            ("unsupported_te", {"Content-Type": "application/json", "Transfer-Encoding": "gzip"}, b"", 411),
+            ("chunked_empty", {"Content-Type": "application/json", "Transfer-Encoding": "chunked"}, b"0\r\n\r\n", 400),
             ("empty", {"Content-Type": "application/json", "Content-Length": "0"}, b"", 400),
             ("too_large", {"Content-Type": "application/json", "Content-Length": str(3_000_000)}, b"", 413),
         ):
@@ -504,6 +505,28 @@ class AuthAndTunnelTests(unittest.TestCase):
             conn.close()
             with self.subTest(label=label):
                 self.assertEqual(resp.status, expected_code)
+
+        # Transfer-Encoding: chunked 合法 JSON-RPC 请求可正常解析返回 200
+        ping_bytes = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "ping", "params": {}}).encode("utf-8")
+        chunk_body = f"{len(ping_bytes):x}\r\n".encode("ascii") + ping_bytes + b"\r\n0\r\n\r\n"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders(chunk_body)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8")
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(raw)["result"], {})
+
+        # OPTIONS 预检返回 204
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.request("OPTIONS", "/mcp")
+        opt_resp = conn.getresponse()
+        opt_resp.read()
+        conn.close()
+        self.assertEqual(opt_resp.status, 204)
 
 
 if __name__ == "__main__":

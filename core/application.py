@@ -265,6 +265,17 @@ EXTERNAL_MCP_INPUT_SCHEMA: dict[str, Any] = {
     "required": ["action"],
 }
 
+REMOTE_SSH_INPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["list", "run", "test"], "description": "list 列出已启用远程主机、run 在远端执行命令、test 探测连接状态。"},
+        "host": {"type": "string", "description": "远程主机别名（action=run 时必填，action=test 时可选）。"},
+        "command": {"type": "string", "description": "action=run 时必填：要在远端主机执行的命令。"},
+        "timeout": {"type": "integer", "minimum": 2, "maximum": 600, "description": "等待命令结束的秒数，默认 30 秒，最多 600 秒。"},
+    },
+    "required": ["action"],
+}
+
 _SERVER_TOOL_RULES: dict[str, dict[str, Any]] = {
     "extension_hub": {
         "allOf": [{
@@ -284,6 +295,12 @@ _SERVER_TOOL_RULES: dict[str, dict[str, Any]] = {
             "then": {"required": ["server", "tool"]},
         }],
     },
+    "remote_ssh": {
+        "allOf": [{
+            "if": {"properties": {"action": {"const": "run"}}},
+            "then": {"required": ["host", "command"]},
+        }],
+    },
 }
 
 STATIC_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
@@ -293,6 +310,7 @@ STATIC_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "skills": {**SKILLS_INPUT_SCHEMA, **_SERVER_TOOL_RULES["skills"]},
     "external_mcp": {**EXTERNAL_MCP_INPUT_SCHEMA, **_SERVER_TOOL_RULES["external_mcp"]},
+    "remote_ssh": {**REMOTE_SSH_INPUT_SCHEMA, **_SERVER_TOOL_RULES["remote_ssh"]},
 }
 
 
@@ -368,14 +386,139 @@ class GeminiMateService:
             "annotations": _rw_annotations("外部 MCP 工具总闸", destructive=False),
         }
 
+    @staticmethod
+    def _effective_security_rules(config: dict[str, Any]) -> dict[str, bool]:
+        raw = config.get("security_rules") or {}
+        return {
+            "sandbox_enabled": bool(raw.get("sandbox_enabled", True)),
+            "allow_network": bool(raw.get("allow_network", False)),
+            "restrict_workspace": bool(raw.get("restrict_workspace", True)),
+            "hide_secrets": bool(raw.get("hide_secrets", True)),
+        }
+
+    def _enabled_remote_hosts(self) -> list[dict[str, Any]]:
+        return [item for item in self.remote.list_hosts() if item.get("enabled", True)]
+
+    @staticmethod
+    def _dynamic_tool_description(
+        tool_name: str,
+        default_desc: str,
+        rules: dict[str, bool],
+        enabled_hosts: list[dict[str, Any]],
+    ) -> str:
+        sandbox_on = rules["sandbox_enabled"]
+        net_on = rules["allow_network"]
+        restrict_ws = rules["restrict_workspace"]
+        hide_sec = rules["hide_secrets"]
+
+        if tool_name == "read":
+            scope = "已授权工作区与 @挂载目录" if restrict_ws else "工作区及本机任意路径"
+            sec_note = "" if hide_sec else "（当前已关闭敏感文件过滤）"
+            return (
+                f"读取{scope}内的 UTF-8 文件或列出文件夹内容{sec_note}"
+                "（读多处代码片段优先用 extension_hub 调用 tool:read_batch 一次打包读取以节省调用步数）。"
+            )
+        if tool_name == "write":
+            scope = "授权工作区或可写 @挂载" if restrict_ws else "工作区或本机路径"
+            return f"在{scope}新建文件或完整覆盖文件，写入前保存原始底片。"
+        if tool_name == "edit":
+            scope = "仅限授权工作区或可写 @挂载" if restrict_ws else "支持工作区或本机路径"
+            return f"仅在 old_string 唯一匹配时替换文件片段（{scope}），修改前保存原始底片。"
+        if tool_name == "bash":
+            long_contract = (
+                "长耗时任务请直接传大 timeout（最高 7200 秒）或单条 while 循环等待到底，勿拆成多次短 sleep 轮询；"
+                "未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。"
+            )
+            if not sandbox_on:
+                return (
+                    "在本机真实终端环境直接运行命令（已关闭系统沙盒，允许网络访问、本机完整路径与真实 $HOME 环境）。"
+                    + long_contract
+                )
+            net_text = "允许网络访问" if net_on else "禁止网络访问"
+            ws_text = "仅限工作区及已挂载目录读写" if restrict_ws else "允许读写本机路径"
+            sec_text = "隐藏敏感凭据路径" if hide_sec else "允许访问敏感凭据路径"
+            ssh_hint = ""
+            if not net_on and enabled_hosts:
+                aliases = ", ".join(str(item["alias"]) for item in enabled_hosts[:8])
+                ssh_hint = f"如需操作远程主机请直接调用 remote_ssh 工具（可用：{aliases}）。"
+            return f"在受系统沙盒限制的终端运行命令（当前：{net_text}、{ws_text}、{sec_text}）。{ssh_hint}{long_contract}"
+        return default_desc
+
+    def _build_instructions(self, config: dict[str, Any] | None = None) -> str:
+        cfg = config if config is not None else load_config()
+        rules = self._effective_security_rules(cfg)
+        enabled_hosts = self._enabled_remote_hosts()
+        ws_part = "仅限已授权工作区与 @挂载" if rules["restrict_workspace"] else "已放开工作区外本机路径"
+        sec_part = "涉及凭据的路径会被隐藏" if rules["hide_secrets"] else "已允许读取含凭据路径"
+        if not rules["sandbox_enabled"]:
+            bash_part = "本地 bash 已关闭沙盒（直跑真实终端、允许联网与完整 $HOME）"
+        elif rules["allow_network"]:
+            bash_part = "本地 bash 运行于系统沙盒内（允许联网）"
+        else:
+            bash_part = "本地 bash 运行于系统沙盒内（禁止联网）"
+        ssh_part = ""
+        if enabled_hosts:
+            aliases = ", ".join(str(item["alias"]) for item in enabled_hosts[:8])
+            ssh_part = f"；远程主机（{aliases}）请优先使用顶层 remote_ssh 工具直连执行"
+        return (
+            f"当前权限：{ws_part}，{sec_part}，{bash_part}{ssh_part}。"
+            "连跑与省步契约（客户端单轮上限约 100 步）："
+            "1) 未遇真实报错、安全拦截或需用户拍板的歧义时，请在同一轮内连续推进直至任务完成，严禁每做完子步骤就停下反问「是否继续」；"
+            "2) 读多处片段优先用 extension_hub 调用 tool:read_batch（单次最多 12 段）或 tool:search_text / tool:code_outline / tool:read_symbol，"
+            "多条检查尽量合并命令，长耗时任务直接传足 timeout 一次守候到底，避免短 sleep 轮询耗尽步数。"
+        )
+
+    def _remote_ssh_tool_definition(self, config: dict[str, Any]) -> dict[str, Any] | None:
+        enabled_hosts = self._enabled_remote_hosts()
+        if not enabled_hosts:
+            return None
+        base_desc = "直接在已授权远程主机执行命令、探测连通性或列出可用主机（由本机安全代理私钥与跳板，不受本地 bash 沙盒断网或私钥隐藏限制）。"
+        if self._catalog_mode(config) == "compact":
+            lines = ["已启用远程主机（直接传 host 别名即可调用）："]
+            for host in enabled_hosts:
+                mode_lbl = "只读查看" if host.get("access", "readonly") == "readonly" else "允许执行修改"
+                note = f"，{host['note']}" if host.get("note") else ""
+                lines.append(f"- {host['alias']}（{host['target']}，{mode_lbl}{note}）")
+            base_desc = f"{base_desc}\n\n" + "\n".join(lines)
+        all_ro = all(host.get("access", "readonly") == "readonly" for host in enabled_hosts)
+        annotations = _ro_annotations("远程主机 SSH 执行") if all_ro else _rw_annotations("远程主机 SSH 执行", destructive=False)
+        return {
+            "name": "remote_ssh",
+            "description": base_desc,
+            "inputSchema": _public_input_schema(REMOTE_SSH_INPUT_SCHEMA),
+            "annotations": annotations,
+        }
+
+    def permissions_preview(self) -> dict[str, Any]:
+        config = load_config()
+        defs = {item["name"]: item["description"] for item in self.tool_definitions()}
+        return {
+            "instructions": self._build_instructions(config),
+            "tools": {
+                key: defs[key]
+                for key in ("read", "write", "edit", "bash", "remote_ssh")
+                if key in defs
+            },
+        }
+
     def tool_definitions(self) -> list[dict[str, Any]]:
         config = load_config()
+        rules = self._effective_security_rules(config)
+        enabled_hosts = self._enabled_remote_hosts()
         enabled = config.get("tool_settings", {}).get("enabled", {})
         definitions = [
-            {**item, "inputSchema": _public_input_schema(item["inputSchema"]), "annotations": dict(item["annotations"])}
+            {
+                **item,
+                "description": self._dynamic_tool_description(item["name"], item["description"], rules, enabled_hosts),
+                "inputSchema": _public_input_schema(item["inputSchema"]),
+                "annotations": dict(item["annotations"]),
+            }
             for item in TOOL_DEFINITIONS
             if item["name"] in {"read", "extension_hub"} or enabled.get(item["name"], True)
         ]
+        remote_def = self._remote_ssh_tool_definition(config)
+        if remote_def is not None:
+            definitions.append(remote_def)
         skills_def = self._skills_tool_definition(config)
         if skills_def is not None:
             definitions.append(skills_def)
@@ -454,6 +597,49 @@ class GeminiMateService:
             return result
         raise ValueError("external_mcp 的 action 仅支持 list、search、inspect 或 call")
 
+    def _call_remote_ssh(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        action = str(arguments.get("action") or "list").strip().lower()
+        if action == "list":
+            hosts = [
+                {
+                    "alias": item["alias"],
+                    "target": item["target"],
+                    "port": item.get("port", 22),
+                    "access": item.get("access", "readonly"),
+                    "auth_type": item.get("auth_type", "key"),
+                    "status": item.get("status", "unknown"),
+                    "latency_ms": item.get("latency_ms"),
+                    "note": item.get("note", ""),
+                }
+                for item in self._enabled_remote_hosts()
+            ]
+            return {"hosts": hosts, "count": len(hosts)}
+        if action == "test":
+            host = str(arguments.get("host") or "").strip()
+            self.guard.authorize("remote_read", host or "all", risky=False)
+            if host:
+                result = self.remote.test_host(host)
+                self.ledger.record({"tool": "remote_ssh", "target": f"test:{host}", "duration_ms": result.get("latency_ms")})
+                return result
+            all_hosts = [h for h in self.remote.test_all_hosts() if h.get("enabled", True)]
+            self.ledger.record({"tool": "remote_ssh", "target": "test:all"})
+            return {"hosts": all_hosts, "count": len(all_hosts)}
+        if action == "run":
+            host = str(arguments.get("host") or "").strip()
+            command = str(arguments.get("command") or "")
+            if not host:
+                raise ValueError("action=run 必须指定远程主机别名 host")
+            timeout = int(arguments.get("timeout") or 30)
+            result = self.remote.run_command(host, command, timeout=timeout)
+            self.ledger.record({
+                "tool": "remote_ssh",
+                "target": f"{host}: {command}",
+                "workspace": str(self.workspace.root) if self.workspace.root else None,
+                "duration_ms": result.get("duration_ms"),
+            })
+            return result
+        raise ValueError("remote_ssh 的 action 仅支持 list、run 或 test")
+
     def _validate_tool_arguments(self, tool_name: str, arguments: dict[str, Any]) -> None:
         schema = STATIC_TOOL_SCHEMAS.get(tool_name)
         if schema is None and self.extension_hub is not None:
@@ -481,6 +667,12 @@ class GeminiMateService:
             if srv and tool:
                 return f"mcp:{srv}:{tool}"[:300]
             return str(srv or arguments.get("query") or arguments.get("action") or "")[:300]
+        if name == "remote_ssh":
+            host = str(arguments.get("host") or "").strip()
+            cmd = str(arguments.get("command") or "").strip()
+            if host and cmd:
+                return f"{host}: {cmd}"[:300]
+            return str(host or arguments.get("action") or "")[:300]
         return str(arguments.get("path") or arguments.get("command") or arguments.get("name") or "")[:300]
 
     def _next_turn_counters(self, tool_name: str) -> tuple[int, int, bool]:
@@ -519,7 +711,10 @@ class GeminiMateService:
                 f"【省步提醒 · 本轮已用 {step_n}/~100 步（单文件 read {read_n} 次）】"
                 "请优先用 extension_hub 的 tool:read_batch（一次最多 12 段）、tool:read_symbol 或合并命令节省步数，并在同一轮连续推进直至任务完成。"
             )
-        is_ssh_call = name == "extension_hub" and str(arguments.get("action") or "").lower() == "call" and "stdout" in result
+        is_ssh_call = (
+            (name == "extension_hub" and str(arguments.get("action") or "").lower() == "call" and "stdout" in result)
+            or (name == "remote_ssh" and str(arguments.get("action") or "").lower() == "run" and "stdout" in result)
+        )
         if name == "bash" or is_ssh_call:
             nested = arguments.get("arguments")
             cmd_text = str(arguments.get("command") or (nested.get("command") if isinstance(nested, dict) else "") or "")
@@ -543,7 +738,7 @@ class GeminiMateService:
         try:
             config = load_config()
             enabled = config.get("tool_settings", {}).get("enabled", {})
-            if name not in {"read", "extension_hub", "skills", "external_mcp"} and not enabled.get(name, True):
+            if name not in {"read", "extension_hub", "skills", "external_mcp", "remote_ssh"} and not enabled.get(name, True):
                 raise PermissionError(f"工具 {name} 已在设置中关闭")
             if name == "read":
                 result = self.tools.read(**arguments)
@@ -557,6 +752,8 @@ class GeminiMateService:
                 if self.extension_hub is None:
                     raise RuntimeError("扩展管理模块尚未初始化")
                 result = self.extension_hub.call(arguments)
+            elif name == "remote_ssh":
+                result = self._call_remote_ssh(arguments)
             elif name == "skills":
                 result = self._call_skills(arguments)
             elif name == "external_mcp":
@@ -606,14 +803,8 @@ class GeminiMateService:
                 result = {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "GeminiMate", "version": "1.0.4"},
-                    "instructions": (
-                        "仅操作当前已授权的工作区，涉及凭据的路径会被隐藏。"
-                        "连跑与省步契约（客户端单轮上限约 100 步）："
-                        "1) 未遇真实报错、安全拦截或需用户拍板的歧义时，请在同一轮内连续推进直至任务完成，严禁每做完子步骤就停下反问「是否继续」；"
-                        "2) 读多处片段优先用 extension_hub 调用 tool:read_batch（单次最多 12 段）或 tool:search_text / tool:code_outline / tool:read_symbol，"
-                        "多条检查尽量合并命令，长耗时任务直接传足 timeout 一次守候到底，避免短 sleep 轮询耗尽步数。"
-                    ),
+                    "serverInfo": {"name": "GeminiMate", "version": "1.0.5"},
+                    "instructions": self._build_instructions(),
                 }
             elif method == "notifications/initialized" or method.startswith("notifications/"):
                 return None

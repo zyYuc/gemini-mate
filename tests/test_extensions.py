@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 import urllib.request
@@ -826,6 +827,86 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
                 with self.subTest(allowed=allowed):
                     res = self.service.remote.run_command("prod", allowed)
                     self.assertEqual(res["exit_code"], 0)
+
+    def test_top_level_remote_ssh_tool_exposure_execution_and_guard(self):
+        from core.guard import GuardError
+
+        # 未配置主机时不暴露 remote_ssh
+        self.assertNotIn("remote_ssh", {item["name"] for item in self.service.tool_definitions()})
+
+        self.service.remote.upsert_host({
+            "alias": "gpu_box",
+            "target": "ops@127.0.0.1",
+            "access": "readwrite",
+            "note": "Primary compute node",
+        })
+        defs = {item["name"]: item for item in self.service.tool_definitions()}
+        self.assertIn("remote_ssh", defs)
+        self.assertIn("gpu_box", defs["remote_ssh"]["description"])
+        self.assertIn("Primary compute node", defs["remote_ssh"]["description"])
+        self.assertIn("remote_ssh", defs["bash"]["description"])
+        init_res = self.service.handle_jsonrpc({"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {}})
+        self.assertIn("remote_ssh", init_res["result"]["instructions"])
+
+        listed = self.service.call_tool("remote_ssh", {"action": "list"})
+        self.assertEqual(listed["count"], 1)
+        self.assertEqual(listed["hosts"][0]["alias"], "gpu_box")
+
+        mock_ssh = self.base / "mock_top_ssh.py"
+        mock_ssh.write_text("#!/usr/bin/env python3\nimport sys\nprint('TOP_SSH:' + sys.argv[-1])\n", encoding="utf-8")
+        mock_ssh.chmod(0o755)
+        self.service.guard.set_control(mode="bypass")
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(mock_ssh)}):
+            tested = self.service.call_tool("remote_ssh", {"action": "test", "host": "gpu_box"})
+            self.assertTrue(tested["ok"])
+            ran = self.service.call_tool("remote_ssh", {"action": "run", "host": "gpu_box", "command": "hostname && uptime"})
+            self.assertEqual(ran["exit_code"], 0)
+            self.assertIn("TOP_SSH:hostname && uptime", ran["stdout"])
+
+        # 缺参时走 JSON-RPC -32602 参数错误
+        missing_cmd = self.service.handle_jsonrpc({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "remote_ssh", "arguments": {"action": "run", "host": "gpu_box"}},
+        })
+        self.assertEqual(missing_cmd["error"]["code"], -32602)
+
+        # 急停阻止 remote_ssh
+        self.service.guard.set_control(halt=True)
+        with self.assertRaises(GuardError):
+            self.service.call_tool("remote_ssh", {"action": "run", "host": "gpu_box", "command": "uptime"})
+
+    def test_remote_ssh_timeout_returns_124_and_registers_with_guard(self):
+        import threading
+
+        self.service.remote.upsert_host({"alias": "slow_box", "target": "ops@127.0.0.1", "access": "readwrite"})
+        slow_ssh = self.base / "mock_slow_ssh.py"
+        slow_ssh.write_text("#!/usr/bin/env python3\nimport time\nprint('started', flush=True)\ntime.sleep(5)\n", encoding="utf-8")
+        slow_ssh.chmod(0o755)
+        self.service.guard.set_control(mode="bypass")
+
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(slow_ssh)}):
+            timed = self.service.call_tool("remote_ssh", {"action": "run", "host": "slow_box", "command": "sleep 5", "timeout": 2})
+            self.assertEqual(timed["exit_code"], 124)
+            self.assertIn("超过 2 秒", timed["stderr"])
+
+            # 测试急停可立即打断正在运行的 SSH 进程
+            result_box: list[dict] = []
+            def _run():
+                result_box.append(self.service.call_tool("remote_ssh", {"action": "run", "host": "slow_box", "command": "sleep 5", "timeout": 10}))
+
+            worker = threading.Thread(target=_run)
+            worker.start()
+            deadline = time.monotonic() + 2.0
+            while not self.service.guard._active_processes and time.monotonic() < deadline:
+                time.sleep(0.02)
+            killed = self.service.guard.interrupt_running()
+            self.assertGreaterEqual(killed, 1)
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(len(result_box), 1)
+            self.assertNotEqual(result_box[0]["exit_code"], 0)
 
 
 if __name__ == "__main__":

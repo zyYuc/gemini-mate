@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,22 +22,45 @@ class WorkspaceError(ValueError):
 
 class WorkspaceManager:
     def __init__(self, path: str | Path | None = None):
+        self._lock = threading.RLock()
         self.profile_path = data_root() / "workspaces.json"
-        self.profile = load_json(self.profile_path, {"root": None, "recent": [], "mounts": []})
-        if not isinstance(self.profile, dict):
-            self.profile = {"root": None, "recent": [], "mounts": []}
-        self.profile.setdefault("mounts", [])
-        self.profile.setdefault("recent", [])
+        self._profile_sig: tuple[int, int] | None = None
+        self.profile = self._read_profile_from_disk()
         if path is not None:
             self.set_main(path)
         elif os.environ.get("GEMINIMATE_WORKSPACE") and not self.profile.get("root"):
             self.set_main(Path(os.environ["GEMINIMATE_WORKSPACE"]))
 
+    def _stat_signature(self) -> tuple[int, int] | None:
+        try:
+            st = self.profile_path.stat()
+            return (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return None
+
+    def _read_profile_from_disk(self) -> dict[str, Any]:
+        loaded = load_json(self.profile_path, {"root": None, "recent": [], "mounts": []})
+        if not isinstance(loaded, dict):
+            loaded = {"root": None, "recent": [], "mounts": []}
+        loaded.setdefault("mounts", [])
+        loaded.setdefault("recent", [])
+        self._profile_sig = self._stat_signature()
+        return loaded
+
+    def _reload_if_changed(self) -> None:
+        with self._lock:
+            sig = self._stat_signature()
+            if sig != self._profile_sig:
+                self.profile = self._read_profile_from_disk()
+
     def _save(self) -> None:
-        save_json(self.profile_path, self.profile)
+        with self._lock:
+            save_json(self.profile_path, self.profile)
+            self._profile_sig = self._stat_signature()
 
     @property
     def root(self) -> Path | None:
+        self._reload_if_changed()
         value = self.profile.get("root")
         if not value:
             return None
@@ -56,17 +80,21 @@ class WorkspaceManager:
         if not resolved.is_dir():
             raise WorkspaceError("主工作区必须是已存在的文件夹")
         resolved_text = str(resolved)
-        self.profile["root"] = resolved_text
-        recent = [item for item in self.profile.get("recent", []) if isinstance(item, str) and item != resolved_text]
-        recent.insert(0, resolved_text)
-        self.profile["recent"] = recent[:12]
-        self._save()
+        with self._lock:
+            self._reload_if_changed()
+            self.profile["root"] = resolved_text
+            recent = [item for item in self.profile.get("recent", []) if isinstance(item, str) and item != resolved_text]
+            recent.insert(0, resolved_text)
+            self.profile["recent"] = recent[:12]
+            self._save()
         return resolved
 
     def list_mounts(self) -> list[dict[str, Any]]:
+        self._reload_if_changed()
         return list(self.profile.get("mounts", []))
 
     def writable_mount_roots(self) -> list[Path]:
+        self._reload_if_changed()
         roots: list[Path] = []
         for mount in self.profile.get("mounts", []):
             if not mount.get("read_only", True):
@@ -77,6 +105,7 @@ class WorkspaceManager:
         return roots
 
     def readonly_mount_roots(self) -> list[Path]:
+        self._reload_if_changed()
         roots: list[Path] = []
         for mount in self.profile.get("mounts", []):
             if mount.get("read_only", True):
@@ -87,6 +116,7 @@ class WorkspaceManager:
         return roots
 
     def add_mount(self, alias: str, path: str | Path, read_only: bool = True) -> dict[str, Any]:
+        self._reload_if_changed()
         raw_path = os.fspath(path).strip()
         if not raw_path:
             raise WorkspaceError("请先选择或输入有效的挂载文件夹路径")
@@ -134,6 +164,7 @@ class WorkspaceManager:
         return mount
 
     def update_mount(self, alias: str, read_only: bool) -> dict[str, Any]:
+        self._reload_if_changed()
         cleaned_alias = alias.strip().lstrip("@")
         for mount in self.profile["mounts"]:
             if mount.get("alias") == cleaned_alias:
@@ -143,11 +174,13 @@ class WorkspaceManager:
         raise WorkspaceError(f"找不到挂载别名 @{cleaned_alias}")
 
     def remove_mount(self, alias: str) -> None:
+        self._reload_if_changed()
         cleaned_alias = alias.strip().lstrip("@")
         self.profile["mounts"] = [item for item in self.profile["mounts"] if item.get("alias") != cleaned_alias]
         self._save()
 
     def _base_for(self, raw_path: str | Path) -> tuple[Path, bool, str]:
+        self._reload_if_changed()
         text = os.fspath(raw_path)
         if text.startswith("@"):
             alias, _, remainder = text[1:].partition("/")
@@ -209,6 +242,7 @@ class WorkspaceManager:
         return entries
 
     def as_dict(self) -> dict[str, Any]:
+        self._reload_if_changed()
         return {
             "root": str(self.root) if self.root else None,
             "recent": list(self.profile.get("recent", [])),

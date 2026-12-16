@@ -66,7 +66,12 @@ def load_config() -> dict[str, Any]:
             "auto_inject_rules": True,
             "language": "zh-CN",
             "theme": "cupertino-light",
-            "security_rules": {"restrict_workspace": True, "hide_secrets": True},
+            "security_rules": {
+                "sandbox_enabled": True,
+                "allow_network": False,
+                "restrict_workspace": True,
+                "hide_secrets": True,
+            },
             "tool_settings": {
                 "enabled": {"read": True, "write": True, "edit": True, "bash": True},
                 "log_fold_lines": 120,

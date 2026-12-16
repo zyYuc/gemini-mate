@@ -575,8 +575,9 @@ class BuiltinExtensions:
             d_tgt = self.workspace.resolve(raw_dir)
             if not d_tgt.is_dir():
                 raise ValueError(f"目标不是文件夹：{raw_dir}")
+            hide_secrets = bool(load_config().get("security_rules", {}).get("hide_secrets", True))
             for child in sorted(d_tgt.iterdir(), key=lambda p: _natural_key(p.name)):
-                if child.is_file() and child.suffix.lower() in IMAGE_EXTS and fnmatch.fnmatch(child.name, pattern) and not self.workspace.is_sensitive(child):
+                if child.is_file() and child.suffix.lower() in IMAGE_EXTS and fnmatch.fnmatch(child.name, pattern) and not (hide_secrets and self.workspace.is_sensitive(child)):
                     base_disp = raw_dir.rstrip("/")
                     disp = f"{base_disp}/{child.name}" if base_disp not in ("", ".") else child.name
                     collected.append((disp, child))
@@ -706,6 +707,7 @@ class BuiltinExtensions:
         q_lower = query.lower()
 
         target = self.workspace.resolve(raw_path)
+        hide_secrets = bool(load_config().get("security_rules", {}).get("hide_secrets", True))
         files: list[Path] = []
         if target.is_file():
             files = [target]
@@ -714,11 +716,11 @@ class BuiltinExtensions:
                 cur_p = Path(cur)
                 dirs[:] = sorted(
                     d for d in dirs
-                    if d not in SKIP_DIRS and not (cur_p / d).is_symlink() and not self.workspace.is_sensitive(cur_p / d)
+                    if d not in SKIP_DIRS and not (cur_p / d).is_symlink() and not (hide_secrets and self.workspace.is_sensitive(cur_p / d))
                 )
                 for name in sorted(names):
                     cand = Path(cur) / name
-                    if cand.is_symlink() or self.workspace.is_sensitive(cand):
+                    if cand.is_symlink() or (hide_secrets and self.workspace.is_sensitive(cand)):
                         continue
                     if glob_pat and not fnmatch.fnmatch(name, glob_pat):
                         continue
@@ -758,6 +760,7 @@ class BuiltinExtensions:
         root = self.workspace.resolve(raw_path)
         if not root.is_dir():
             raise ValueError(f"目标不是文件夹：{raw_path}")
+        hide_secrets = bool(load_config().get("security_rules", {}).get("hide_secrets", True))
         items: list[dict[str, Any]] = []
         root_depth = len(root.parts)
         for cur, dirs, names in os.walk(root, followlinks=False):
@@ -766,10 +769,10 @@ class BuiltinExtensions:
             if depth >= max_depth:
                 dirs[:] = []
             else:
-                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (cur_p / d).is_symlink() and not self.workspace.is_sensitive(cur_p / d))
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (cur_p / d).is_symlink() and not (hide_secrets and self.workspace.is_sensitive(cur_p / d)))
             for name in sorted(names):
                 cand = cur_p / name
-                if cand.is_symlink() or self.workspace.is_sensitive(cand):
+                if cand.is_symlink() or (hide_secrets and self.workspace.is_sensitive(cand)):
                     continue
                 if pattern and not fnmatch.fnmatch(name, pattern):
                     continue

@@ -127,12 +127,19 @@ class Guard:
             ]
             running = self._running_count > 0
             steer_count = len(self._steer_messages)
+        raw_rules = config.get("security_rules") or {}
+        security_rules = {
+            "sandbox_enabled": bool(raw_rules.get("sandbox_enabled", True)),
+            "allow_network": bool(raw_rules.get("allow_network", False)),
+            "restrict_workspace": bool(raw_rules.get("restrict_workspace", True)),
+            "hide_secrets": bool(raw_rules.get("hide_secrets", True)),
+        }
         return {
             "mode": config.get("approval_mode", "auto"),
             "read_only": bool(config.get("read_only")),
             "halted": bool(config.get("halted")),
             "running": running,
-            "security_rules": dict(config.get("security_rules", {"restrict_workspace": True, "hide_secrets": True})),
+            "security_rules": security_rules,
             "steer_count": steer_count,
             "pending": pending,
         }
@@ -142,6 +149,8 @@ class Guard:
         mode: str | None = None,
         read_only: bool | None = None,
         halt: bool | None = None,
+        sandbox_enabled: bool | None = None,
+        allow_network: bool | None = None,
         restrict_workspace: bool | None = None,
         hide_secrets: bool | None = None,
     ) -> dict[str, Any]:
@@ -155,6 +164,10 @@ class Guard:
             if halt is not None:
                 config["halted"] = bool(halt)
             rules = dict(config.get("security_rules", {}))
+            if sandbox_enabled is not None:
+                rules["sandbox_enabled"] = bool(sandbox_enabled)
+            if allow_network is not None:
+                rules["allow_network"] = bool(allow_network)
             if restrict_workspace is not None:
                 rules["restrict_workspace"] = bool(restrict_workspace)
             if hide_secrets is not None:

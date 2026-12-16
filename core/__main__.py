@@ -9,24 +9,38 @@ import sys
 import threading
 
 from .application import GeminiMateService
-from .mcp_server import http_server, serve_stdio
+from .mcp_server import http_server, serve_stdio, serve_stdio_bridge
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gemini-mate", description="GeminiMate 本地 AI 编程伴侣内核")
     transport = parser.add_mutually_exclusive_group()
-    transport.add_argument("--stdio", action="store_true", help="通过标准输入输出运行 MCP")
+    transport.add_argument("--stdio", action="store_true", help="通过标准输入输出运行 MCP（主程序在线时自动桥接）")
     transport.add_argument("--http", action="store_true", help="通过 Streamable HTTP 运行 MCP")
+    parser.add_argument("--standalone", action="store_true", help="强制 --stdio 独立运行，不桥接运行中的主程序")
     parser.add_argument("--host", default="127.0.0.1", help="HTTP 监听地址，默认仅本机环回")
     parser.add_argument("--port", type=int, default=int(os.environ.get("GEMINIMATE_MCP_PORT", "28890")), help="MCP HTTP 端口")
     parser.add_argument("--console-port", type=int, default=int(os.environ.get("GEMINIMATE_CONSOLE_PORT", "8890")), help="控制台端口")
     parser.add_argument("--workspace", help="初始主工作区路径")
     arguments = parser.parse_args()
-    service = GeminiMateService(arguments.workspace, mcp_port=arguments.port)
 
     if arguments.stdio:
-        serve_stdio(service)
+        if arguments.standalone or arguments.workspace:
+            service = GeminiMateService(arguments.workspace, mcp_port=arguments.port, console_port=arguments.console_port)
+            try:
+                serve_stdio(service)
+            finally:
+                service.shutdown()
+            return
+        serve_stdio_bridge(
+            mcp_port=arguments.port,
+            console_port=arguments.console_port,
+            bridge_url=os.environ.get("GEMINIMATE_STDIO_BRIDGE_URL") or None,
+            fallback_factory=lambda: GeminiMateService(None, mcp_port=arguments.port, console_port=arguments.console_port),
+        )
         return
+
+    service = GeminiMateService(arguments.workspace, mcp_port=arguments.port, console_port=arguments.console_port)
 
     from .http_console import create_console_server
 

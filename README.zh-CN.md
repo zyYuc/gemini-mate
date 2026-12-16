@@ -1,6 +1,6 @@
 # GeminiMate（Gemini 本地伴侣）
 
-[![Release](https://img.shields.io/badge/release-v1.0.4-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.0.5-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-13.0%2B-1D1D1F.svg)](#快速开始)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20标准库零三方依赖-34C759.svg)](#系统架构)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -64,7 +64,7 @@ flowchart LR
 
 ### 方式一：直接下载安装包（推荐普通用户）
 
-1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.4-macOS.zip`。
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.0.5-macOS.zip`。
 2. 解压后将 `GeminiMate.app` 拖入 `~/Applications` 或 `/Applications`。
 3. 由于开源发布包采用本地签名（未购买付费 Apple 公证签名），首次打开前请在终端执行一次放行命令移除隔离属性：
    ```bash

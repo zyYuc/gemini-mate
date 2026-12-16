@@ -2,7 +2,7 @@
 
 [架构与规格 (中文)](./ARCHITECTURE.zh-CN.md) · [User Guide (EN)](./USER_GUIDE.md) · [English Home](../README.md)
 
-This document details the engineering architecture of **GeminiMate** (`v1.0.4`), including its dual-mode macOS windowing, Apple HIG theme system, MCP transport & tool annotation contracts, defense-in-depth security model, local storage layout, and console HTTP/SSE APIs.
+This document details the engineering architecture of **GeminiMate** (`v1.0.5`), including its dual-mode macOS windowing, Apple HIG theme system, MCP transport & tool annotation contracts, defense-in-depth security model, local storage layout, and console HTTP/SSE APIs.
 
 ---
 

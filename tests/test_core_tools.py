@@ -412,6 +412,189 @@ class CoreToolsTests(unittest.TestCase):
         self.assertIsNone(reset_call.get("execution_hint"))
         self.assertEqual(self.service._turn_calls, 1)
 
+    @unittest.skipUnless(platform.system() == "Darwin" and shutil.which("sandbox-exec"), "需要 macOS sandbox-exec")
+    def test_transparent_security_controls_network_unsandboxed_secrets_and_dynamic_prompts(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+
+        class PingHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                body = b"LOCAL_NET_OK"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), PingHandler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        port = srv.server_address[1]
+
+        (self.workspace_path / ".env").write_text("API_TOKEN=visible-when-off\n", encoding="utf-8")
+        outside_file = self.base / "outside_allowed.txt"
+        outside_file.write_text("outside_content", encoding="utf-8")
+        self.service.guard.set_control(mode="bypass")
+
+        # 1. 默认沙盒禁用网络 + 隐藏敏感文件 + 限制工作区
+        net_cmd = f"python3 -c 'import urllib.request; print(urllib.request.urlopen(\"http://127.0.0.1:{port}\", timeout=2).read().decode())'"
+        blocked_net = self.service.call_tool("bash", {"command": net_cmd})
+        self.assertNotEqual(blocked_net["exit_code"], 0)
+        defs_default = {t["name"]: t for t in self.service.tool_definitions()}
+        self.assertIn("禁止网络访问", defs_default["bash"]["description"])
+        init_default = self.service.handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertIn("禁止联网", init_default["result"]["instructions"])
+
+        # 2. 开启 allow_network 后，仍在沙盒中但可访问本地 loopback
+        self.service.guard.set_control(allow_network=True)
+        allowed_net = self.service.call_tool("bash", {"command": net_cmd})
+        self.assertEqual(allowed_net["exit_code"], 0, allowed_net["output"])
+        self.assertIn("LOCAL_NET_OK", allowed_net["output"])
+        defs_net = {t["name"]: t for t in self.service.tool_definitions()}
+        self.assertIn("允许网络访问", defs_net["bash"]["description"])
+
+        # 3. 关闭 sandbox_enabled / restrict_workspace / hide_secrets，bash 直跑真实 HOME、可读写工作区外、list_files/search_text 可见 .env
+        real_home = str(self.base / "real_home")
+        Path(real_home).mkdir()
+        self.service.guard.set_control(sandbox_enabled=False, restrict_workspace=False, hide_secrets=False)
+        with patch.dict(os.environ, {"HOME": real_home}):
+            unsandboxed = self.service.call_tool(
+                "bash",
+                {"command": "python3 -c 'import os; print(\"HOME=\" + os.environ[\"HOME\"])' && cat " + json.dumps(str(outside_file))},
+            )
+        self.assertEqual(unsandboxed["exit_code"], 0, unsandboxed["output"])
+        self.assertIn(f"HOME={real_home}", unsandboxed["output"])
+        self.assertIn("outside_content", unsandboxed["output"])
+
+        listed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:list_files", "arguments": {"path": "."}})
+        self.assertIn(".env", [item["path"] for item in listed["files"]])
+        searched = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:search_text", "arguments": {"query": "visible-when-off"}})
+        self.assertEqual(searched["count"], 1)
+
+        defs_full = {t["name"]: t for t in self.service.tool_definitions()}
+        self.assertIn("已关闭系统沙盒", defs_full["bash"]["description"])
+        self.assertIn("任意路径", defs_full["read"]["description"])
+        init_full = self.service.handle_jsonrpc({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {}})
+        self.assertIn("已关闭沙盒", init_full["result"]["instructions"])
+        self.assertIn("已允许读取含凭据路径", init_full["result"]["instructions"])
+
+    def test_workspace_reloads_when_updated_externally(self):
+        from core.workspace import WorkspaceManager
+
+        other_dir = self.base / "other_ws"
+        other_dir.mkdir()
+        (other_dir / "moved.txt").write_text("reloaded_ok\n", encoding="utf-8")
+
+        peer = WorkspaceManager()
+        self.assertEqual(self.service.workspace.root, self.workspace_path.resolve())
+        peer.set_main(other_dir)
+        self.assertEqual(self.service.workspace.root, other_dir.resolve())
+        read_res = self.service.call_tool("read", {"path": "moved.txt"})["result"]
+        self.assertIn("reloaded_ok", read_res["content"])
+
+    def test_stdio_smart_bridge_forwards_to_live_http_core_and_falls_back(self):
+        def free_port() -> int:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                return sock.getsockname()[1]
+
+        (self.workspace_path / "bridge.txt").write_text("from_http_core\n", encoding="utf-8")
+        mcp_port = free_port()
+        console_port = free_port()
+        env = {**os.environ, "GEMINIMATE_HOME": str(self.data_path)}
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "core",
+                "--http",
+                "--port",
+                str(mcp_port),
+                "--console-port",
+                str(console_port),
+                "--workspace",
+                str(self.workspace_path),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.fail(f"core --http 提前退出：{proc.stderr.read()}")
+            try:
+                with opener.open(f"http://127.0.0.1:{console_port}/api/state", timeout=1) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.05)
+
+        # 在运行中的 HTTP 主内核上加一台 SSH 主机、切到全放行，验证 stdio 桥接立即拿到最新工具和活动记账
+        req_remote = urllib.request.Request(
+            f"http://127.0.0.1:{console_port}/api/remote",
+            data=json.dumps({"action": "upsert", "host": {"alias": "bridge_host", "target": "ops@127.0.0.1", "access": "readonly"}}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{console_port}"},
+            method="POST",
+        )
+        with opener.open(req_remote, timeout=3) as resp:
+            self.assertEqual(resp.status, 200)
+
+        requests = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "read", "arguments": {"path": "bridge.txt"}}}),
+        ]) + "\n"
+        bridge_proc = subprocess.run(
+            [sys.executable, "-m", "core", "--stdio", "--port", str(mcp_port), "--console-port", str(console_port)],
+            input=requests,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(bridge_proc.returncode, 0, bridge_proc.stderr)
+        lines = [json.loads(line) for line in bridge_proc.stdout.strip().splitlines() if line.strip()]
+        by_id = {item["id"]: item for item in lines if "id" in item}
+        tool_names = {item["name"] for item in by_id[2]["result"]["tools"]}
+        self.assertIn("remote_ssh", tool_names)
+        self.assertIn("from_http_core", by_id[3]["result"]["content"][0]["text"])
+
+        with opener.open(f"http://127.0.0.1:{console_port}/api/events?limit=10", timeout=3) as resp:
+            events_data = json.loads(resp.read().decode("utf-8"))["events"]
+        self.assertTrue(any(ev.get("tool") == "read" and ev.get("target") == "bridge.txt" for ev in events_data))
+
+        # 关闭 HTTP 主内核后，bridge 应无缝回退进程内模式继续响应
+        proc.terminate()
+        proc.wait(timeout=5)
+        if proc.stdout:
+            proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+
+        fallback_proc = subprocess.run(
+            [sys.executable, "-m", "core", "--stdio", "--port", str(mcp_port), "--console-port", str(console_port)],
+            input=requests,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(fallback_proc.returncode, 0, fallback_proc.stderr)
+        fb_lines = [json.loads(line) for line in fallback_proc.stdout.strip().splitlines() if line.strip()]
+        fb_by_id = {item["id"]: item for item in fb_lines if "id" in item}
+        self.assertIn("from_http_core", fb_by_id[3]["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

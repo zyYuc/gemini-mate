@@ -156,46 +156,48 @@ class CoreTools:
         if not command.strip() or len(command) > 8000:
             raise ValueError("命令不能为空，且长度不得超过 8000 个字符")
         settings = load_config().get("tool_settings", {})
+        security_rules = load_config().get("security_rules", {})
+        sandbox_enabled = bool(security_rules.get("sandbox_enabled", True))
+        allow_network = bool(security_rules.get("allow_network", False))
         default_timeout = int(settings.get("command_timeout", 60) or 60)
         effective_timeout = default_timeout if timeout is None else int(timeout)
         timeout = max(1, min(effective_timeout, 7200))
         risky = self.guard.command_is_risky(command)
         self.guard.authorize("bash", command, risky=risky)
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="geminimate-sandbox-") as temporary_directory:
-            scratch = Path(temporary_directory).resolve()
-            sandbox = self._sandbox_command(command, root, scratch, self.workspace)
-            process = subprocess.Popen(
-                sandbox,
-                cwd=root,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env={
-                    "PATH": os.pathsep.join(path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin") if Path(path).exists()),
+        if sandbox_enabled:
+            with tempfile.TemporaryDirectory(prefix="geminimate-sandbox-") as temporary_directory:
+                scratch = Path(temporary_directory).resolve()
+                sandbox = self._sandbox_command(
+                    command,
+                    root,
+                    scratch,
+                    self.workspace,
+                    allow_network=allow_network,
+                )
+                env = {
+                    "PATH": os.pathsep.join(
+                        path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                        if Path(path).exists()
+                    ),
                     "HOME": str(scratch),
                     "PWD": str(root),
                     "TMPDIR": str(scratch),
                     "LANG": "en_US.UTF-8",
-                },
-                start_new_session=True,
-            )
-            self.guard.register_process(process)
-            try:
-                output, _ = process.communicate(timeout=timeout)
-                output = output or ""
-                return_code = process.returncode
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                output, _ = process.communicate()
-                output = (output or "") + f"\n命令超过 {timeout} 秒，已结束等待。"
-                return_code = 124
-            finally:
-                self.guard.unregister_process(process)
-            self._terminate_remaining_group(process.pid)
+                }
+                output, return_code = self._run_bash_subprocess(sandbox, root, env, timeout)
+        else:
+            env = os.environ.copy()
+            base_bins = [
+                path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                if Path(path).exists()
+            ]
+            existing_bins = [item for item in env.get("PATH", "").split(os.pathsep) if item]
+            merged_bins = list(dict.fromkeys([*base_bins, *existing_bins]))
+            env["PATH"] = os.pathsep.join(merged_bins)
+            env["PWD"] = str(root)
+            env.setdefault("LANG", "en_US.UTF-8")
+            output, return_code = self._run_bash_subprocess(["/bin/bash", "-c", command], root, env, timeout)
         duration = int((time.monotonic() - started) * 1000)
         lines = output.splitlines()
         configured_limit = int(settings.get("log_fold_lines", DEFAULT_OUTPUT_LINES) or DEFAULT_OUTPUT_LINES)
@@ -216,6 +218,34 @@ class CoreTools:
         event = self.ledger.record({"tool": "bash", "target": command, "workspace": str(root), "duration_ms": duration, "denied": False})
         return {"exit_code": return_code, "output": output, "full_log": full_log, "duration_ms": duration, "event": event, "workflow_hint": self.workflow.after_change() if risky else None}
 
+    def _run_bash_subprocess(self, argv: list[str], root: Path, env: dict[str, str], timeout: int) -> tuple[str, int]:
+        process = subprocess.Popen(
+            argv,
+            cwd=root,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        )
+        self.guard.register_process(process)
+        try:
+            output, _ = process.communicate(timeout=timeout)
+            output = output or ""
+            return_code = process.returncode
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            output, _ = process.communicate()
+            output = (output or "") + f"\n命令超过 {timeout} 秒，已结束等待。"
+            return_code = 124
+        finally:
+            self.guard.unregister_process(process)
+        self._terminate_remaining_group(process.pid)
+        return output, return_code
+
     @staticmethod
     def read_full_log(name: str) -> str:
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser().resolve(strict=False)
@@ -225,7 +255,14 @@ class CoreTools:
         return candidate.read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
-    def _sandbox_command(command: str, workspace: Path, scratch: Path, workspace_manager: WorkspaceManager | None = None) -> list[str]:
+    def _sandbox_command(
+        command: str,
+        workspace: Path,
+        scratch: Path,
+        workspace_manager: WorkspaceManager | None = None,
+        *,
+        allow_network: bool = False,
+    ) -> list[str]:
         if platform.system() != "Darwin":
             raise RuntimeError("当前系统没有受支持的命令沙盒，bash 操作已安全停止")
         executable = shutil.which("sandbox-exec")
@@ -284,7 +321,13 @@ class CoreTools:
             rules.append(
                 f'(deny file-read* file-write* (require-all (require-not (subpath {literal(scratch)})) (regex #"(/|^)\\.env($|\\.)" #"\\.(key|pem|pass|p12|pfx|secret)$" #"(/|^)\\.ssh(/|$)" #"(/|^)\\.netrc(/|$)" #"(/|^)\\.npmrc(/|$)" #"(/|^)secrets\\.json(/|$)" #"(/|^)(id_rsa|id_ed25519|id_ecdsa)(/|$)" #"(/|^)credentials(/|$)")))'
             )
-        rules.append("(deny network*)")
+        if allow_network:
+            rules.extend([
+                '(allow file-read* (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (subpath "/private/etc/ssl") (subpath "/private/var/run"))',
+                "(allow network*)",
+            ])
+        else:
+            rules.append("(deny network*)")
         return [executable, "-p", " ".join(rules), "/bin/bash", "-c", command]
 
     @staticmethod
