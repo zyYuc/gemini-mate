@@ -5,8 +5,9 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $Root
 
 $PyExe = if ($env:PYTHON_BIN) { $env:PYTHON_BIN } else { "python" }
-$Version = (& $PyExe -c "import re; from pathlib import Path; m = re.search(r'__version__\s*=\s*\"([^\"]+)\"', Path('core/__init__.py').read_text(encoding='utf-8')); print(m.group(1) if m else '1.1.0')").Trim()
-if (-not $Version) { $Version = "1.1.0" }
+$InitFile = Join-Path $Root "core\__init__.py"
+$InitText = Get-Content -Raw -Encoding UTF8 $InitFile
+$Version = if ($InitText -match '__version__\s*=\s*"([^"]+)"') { $Matches[1] } else { "1.1.0" }
 
 $BuildBase = Join-Path $Root "build\windows"
 $WorkDir = Join-Path $BuildBase "work"
@@ -21,7 +22,16 @@ $IconArg = @()
 $PngPath = Join-Path $Root "app\AppIcon.png"
 $IcoPath = Join-Path $WorkDir "AppIcon.ico"
 if (Test-Path $PngPath) {
-    & $PyExe -c "from PIL import Image; im = Image.open(r'$PngPath').convert('RGBA'); im.save(r'$IcoPath', format='ICO', sizes=[(256,256),(128,128),(64,64),(32,32),(16,16)])"
+    $IconPy = Join-Path $WorkDir "make_icon.py"
+    $IconScript = @'
+import sys
+from PIL import Image
+
+im = Image.open(sys.argv[1]).convert("RGBA")
+im.save(sys.argv[2], format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (32, 32), (16, 16)])
+'@
+    Set-Content -Path $IconPy -Value $IconScript -Encoding UTF8
+    & $PyExe $IconPy $PngPath $IcoPath
     if (Test-Path $IcoPath) {
         $IconArg = @("--icon", $IcoPath)
     }

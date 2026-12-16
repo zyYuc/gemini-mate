@@ -12,14 +12,14 @@ import sys
 import time
 import urllib.parse
 from contextlib import suppress
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .application import GeminiMateService
 from .auth_gateway import AuthConfigError
-from .platform_compat import pick_path_dialog, sandbox_supported
+from .platform_compat import LocalThreadingHTTPServer, pick_path_dialog, sandbox_supported
 from .storage import data_root, load_config, update_config
 from .tunnel_manager import TunnelError
 from .workspace import WorkspaceError
@@ -641,11 +641,11 @@ def make_console_handler(service: GeminiMateService):
     return ConsoleHandler
 
 
-def create_console_server(service: GeminiMateService, host: str = "127.0.0.1", port: int = 8890, mcp_port: int | None = None) -> ThreadingHTTPServer:
+def create_console_server(service: GeminiMateService, host: str = "127.0.0.1", port: int = 8890, mcp_port: int | None = None) -> LocalThreadingHTTPServer:
     if mcp_port is not None:
         service.mcp_port = mcp_port
         service.tunnel.set_mcp_port(mcp_port)
-    server = ThreadingHTTPServer((host, port), make_console_handler(service))
+    server = LocalThreadingHTTPServer((host, port), make_console_handler(service))
     server.daemon_threads = True
     service.console_port = server.server_address[1]
     service.mcps.set_reserved_ports({8890, 28890, service.mcp_port, service.console_port})

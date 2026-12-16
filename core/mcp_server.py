@@ -11,10 +11,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Callable
 
 from .application import GeminiMateService
+from .platform_compat import LocalThreadingHTTPServer
 from .storage import data_root
 
 
@@ -687,12 +688,12 @@ def make_http_handler(service: GeminiMateService):
 
 
 def serve_http(service: GeminiMateService, host: str = "127.0.0.1", port: int = 28890):
-    server = ThreadingHTTPServer((host, port), make_http_handler(service))
+    server = LocalThreadingHTTPServer((host, port), make_http_handler(service))
     server.daemon_threads = True
     server.serve_forever()
 
 
-def http_server(service: GeminiMateService, host: str = "127.0.0.1", port: int = 28890) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_http_handler(service))
+def http_server(service: GeminiMateService, host: str = "127.0.0.1", port: int = 28890) -> LocalThreadingHTTPServer:
+    server = LocalThreadingHTTPServer((host, port), make_http_handler(service))
     server.daemon_threads = True
     return server

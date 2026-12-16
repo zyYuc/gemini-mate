@@ -137,10 +137,23 @@ class CoreToolsTests(unittest.TestCase):
             text=True,
             env=env,
         )
-        self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+        def _cleanup_proc() -> None:
+            if proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+
+        self.addCleanup(_cleanup_proc)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         deadline = time.monotonic() + 20.0
         state = None
+        last_err: Exception | None = None
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 self.fail(f"core --http 提前退出：{proc.stderr.read()}")
@@ -148,9 +161,13 @@ class CoreToolsTests(unittest.TestCase):
                 with opener.open(f"http://127.0.0.1:{console_port}/api/state", timeout=1) as resp:
                     state = json.loads(resp.read().decode("utf-8"))
                     break
-            except Exception:
+            except Exception as err:
+                last_err = err
                 time.sleep(0.05)
-        self.assertIsNotNone(state)
+        if state is None:
+            proc.kill()
+            out_txt, err_txt = proc.communicate(timeout=3)
+            self.fail(f"core --http 在超时时间内未就绪（last_err={last_err!r}, stdout={out_txt!r}, stderr={err_txt!r}）")
         self.assertEqual(state["mcp_port"], mcp_port)
         self.assertEqual(state["workspace"]["root"], str(self.workspace_path.resolve()))
         proc.terminate()
@@ -531,10 +548,23 @@ class CoreToolsTests(unittest.TestCase):
             text=True,
             env=env,
         )
-        self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
+        def _cleanup_bridge_proc() -> None:
+            if proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+
+        self.addCleanup(_cleanup_bridge_proc)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         deadline = time.monotonic() + 20.0
         ready = False
+        last_err: Exception | None = None
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 self.fail(f"core --http 提前退出：{proc.stderr.read()}")
@@ -543,9 +573,13 @@ class CoreToolsTests(unittest.TestCase):
                     if resp.status == 200:
                         ready = True
                         break
-            except Exception:
+            except Exception as err:
+                last_err = err
                 time.sleep(0.05)
-        self.assertTrue(ready, "core --http 在超时时间内未就绪")
+        if not ready:
+            proc.kill()
+            out_txt, err_txt = proc.communicate(timeout=3)
+            self.fail(f"core --http 在超时时间内未就绪（last_err={last_err!r}, stdout={out_txt!r}, stderr={err_txt!r}）")
 
         # 在运行中的 HTTP 主内核上加一台 SSH 主机、切到全放行，验证 stdio 桥接立即拿到最新工具和活动记账
         req_remote = urllib.request.Request(

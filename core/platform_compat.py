@@ -7,7 +7,9 @@ import os
 import platform
 import shutil
 import signal
+import socketserver
 import subprocess
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -226,3 +228,13 @@ def pick_path_dialog(mode: str = "folder") -> tuple[bool, str]:
             return True, ""
         return False, selected
     return True, ""
+
+
+class LocalThreadingHTTPServer(ThreadingHTTPServer):
+    """跳过标准库 HTTPServer.server_bind() 的 socket.getfqdn() 反向 DNS 阻塞。"""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host or "127.0.0.1")
+        self.server_port = int(port)
