@@ -26,7 +26,7 @@ from .platform_compat import IS_WINDOWS, normal_termination_codes, popen_group_k
 from .storage import data_root
 
 
-TRY_CLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+TRY_CLOUDFLARE_RE = re.compile(r"https://(?!api\.trycloudflare\.com\b)[a-zA-Z0-9-]+\.trycloudflare\.com")
 SAFE_TUNNEL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 TIMESTAMP_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s+(?:INF|WRN|ERR|FTL|DBG)\s+")
 BORDER_LINE_RE = re.compile(r"^[+|=\s-]+$")

@@ -37,23 +37,34 @@ im.save(sys.argv[2], format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (32,
     }
 }
 
+$CoreDir = Join-Path $Root "core"
+$UiDir = Join-Path $Root "ui"
+$EntryPy = Join-Path $Root "app\win_launcher.py"
+
+$DataArgs = @(
+    "--add-data", ($CoreDir + ";core"),
+    "--add-data", ($UiDir + ";ui")
+)
+if (Test-Path $PngPath) {
+    $DataArgs += @("--add-data", ($PngPath + ";."))
+}
+
 $PyInstallerArgs = @(
     "-m", "PyInstaller",
     "--noconfirm",
     "--clean",
     "--windowed",
     "--name", "GeminiMate",
+    "--paths", $Root,
     "--distpath", $DistDir,
     "--workpath", $WorkDir,
-    "--specpath", $SpecDir,
-    "--add-data", "core;core",
-    "--add-data", "ui;ui",
-    "--add-data", "app/AppIcon.png;.",
+    "--specpath", $SpecDir
+) + $DataArgs + @(
     "--hidden-import", "pystray",
     "--hidden-import", "PIL",
     "--collect-submodules", "core",
     "--collect-submodules", "ui"
-) + $IconArg + @("app/win_launcher.py")
+) + $IconArg + @($EntryPy)
 
 & $PyExe @PyInstallerArgs
 if ($LASTEXITCODE -ne 0) {
