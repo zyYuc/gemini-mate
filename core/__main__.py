@@ -12,7 +12,18 @@ from .application import GeminiMateService
 from .mcp_server import http_server, serve_stdio, serve_stdio_bridge
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main() -> None:
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="gemini-mate", description="GeminiMate 本地 AI 编程伴侣内核")
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--stdio", action="store_true", help="通过标准输入输出运行 MCP（主程序在线时自动桥接）")

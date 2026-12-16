@@ -430,27 +430,28 @@ class GeminiMateService:
                 "长耗时任务请直接传大 timeout（最高 7200 秒）或单条 while 循环等待到底，勿拆成多次短 sleep 轮询；"
                 "未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。"
             )
+            ssh_hint = ""
+            if enabled_hosts:
+                aliases = ", ".join(str(item["alias"]) for item in enabled_hosts[:8])
+                ssh_hint = f"如需操作远程主机请直接调用 remote_ssh 工具（可用：{aliases}）。"
             if not sandbox_supported():
                 ws_text = "仅限工作区及已挂载目录读写" if restrict_ws else "允许读写本机路径"
                 sec_text = "隐藏敏感凭据路径" if hide_sec else "允许访问敏感凭据路径"
                 shell_name = "PowerShell / cmd" if IS_WINDOWS else "本机终端"
                 return (
                     f"在{shell_name}直接运行命令（当前系统不支持 macOS 系统沙盒，允许网络访问，按{ws_text}、{sec_text}策略护航）。"
-                    + long_contract
+                    f"{ssh_hint}{long_contract}"
                 )
             if not sandbox_on:
                 return (
                     "在本机真实终端环境直接运行命令（已关闭系统沙盒，允许网络访问、本机完整路径与真实 $HOME 环境）。"
-                    + long_contract
+                    f"{ssh_hint}{long_contract}"
                 )
             net_text = "允许网络访问" if net_on else "禁止网络访问"
             ws_text = "仅限工作区及已挂载目录读写" if restrict_ws else "允许读写本机路径"
             sec_text = "隐藏敏感凭据路径" if hide_sec else "允许访问敏感凭据路径"
-            ssh_hint = ""
-            if not net_on and enabled_hosts:
-                aliases = ", ".join(str(item["alias"]) for item in enabled_hosts[:8])
-                ssh_hint = f"如需操作远程主机请直接调用 remote_ssh 工具（可用：{aliases}）。"
-            return f"在受系统沙盒限制的终端运行命令（当前：{net_text}、{ws_text}、{sec_text}）。{ssh_hint}{long_contract}"
+            ro_ssh_hint = ssh_hint if not net_on else ""
+            return f"在受系统沙盒限制的终端运行命令（当前：{net_text}、{ws_text}、{sec_text}）。{ro_ssh_hint}{long_contract}"
         return default_desc
 
     def _build_instructions(self, config: dict[str, Any] | None = None) -> str:

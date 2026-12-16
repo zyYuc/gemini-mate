@@ -759,7 +759,7 @@ class BuiltinExtensions:
                 lines = raw.decode("utf-8", errors="replace").splitlines()
             except OSError:
                 continue
-            rel = str(fp.relative_to(target)) if target.is_dir() else fp.name
+            rel = fp.relative_to(target).as_posix() if target.is_dir() else fp.name
             for idx, line in enumerate(lines):
                 matched = bool(matcher.search(line)) if matcher else (q_lower in line.lower())
                 if not matched:
@@ -800,7 +800,7 @@ class BuiltinExtensions:
                     size = cand.stat().st_size
                 except OSError:
                     size = 0
-                items.append({"path": str(cand.relative_to(root)), "size": size})
+                items.append({"path": cand.relative_to(root).as_posix(), "size": size})
                 if len(items) >= limit:
                     return {"root": raw_path, "count": len(items), "truncated": True, "files": items}
         return {"root": raw_path, "count": len(items), "truncated": False, "files": items}

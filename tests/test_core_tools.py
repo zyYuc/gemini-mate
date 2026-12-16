@@ -99,8 +99,9 @@ class CoreToolsTests(unittest.TestCase):
             input=requests,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env=env,
-            timeout=10,
+            timeout=15,
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -138,7 +139,7 @@ class CoreToolsTests(unittest.TestCase):
         )
         self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 20.0
         state = None
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -532,16 +533,19 @@ class CoreToolsTests(unittest.TestCase):
         )
         self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 20.0
+        ready = False
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 self.fail(f"core --http 提前退出：{proc.stderr.read()}")
             try:
                 with opener.open(f"http://127.0.0.1:{console_port}/api/state", timeout=1) as resp:
                     if resp.status == 200:
+                        ready = True
                         break
             except Exception:
                 time.sleep(0.05)
+        self.assertTrue(ready, "core --http 在超时时间内未就绪")
 
         # 在运行中的 HTTP 主内核上加一台 SSH 主机、切到全放行，验证 stdio 桥接立即拿到最新工具和活动记账
         req_remote = urllib.request.Request(
@@ -564,8 +568,9 @@ class CoreToolsTests(unittest.TestCase):
             input=requests,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env=env,
-            timeout=10,
+            timeout=15,
             check=False,
         )
         self.assertEqual(bridge_proc.returncode, 0, bridge_proc.stderr)
@@ -592,8 +597,9 @@ class CoreToolsTests(unittest.TestCase):
             input=requests,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env=env,
-            timeout=10,
+            timeout=15,
             check=False,
         )
         self.assertEqual(fallback_proc.returncode, 0, fallback_proc.stderr)

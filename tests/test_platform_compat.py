@@ -43,8 +43,7 @@ class PlatformCompatTests(unittest.TestCase):
                 with patch("core.tools_core.IS_MACOS", False), \
                      patch("core.tools_core.sandbox_supported", return_value=False), \
                      patch("core.application.sandbox_supported", return_value=False):
-                    cmd = f'"{sys.executable}" -c "print(\'CROSS_PLATFORM_OK\')"'
-                    res = service.call_tool("bash", {"command": cmd})
+                    res = service.call_tool("bash", {"command": "echo CROSS_PLATFORM_OK"})
                     self.assertEqual(res["exit_code"], 0, res["output"])
                     self.assertIn("CROSS_PLATFORM_OK", res["output"])
 

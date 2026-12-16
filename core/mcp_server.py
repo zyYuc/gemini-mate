@@ -28,7 +28,18 @@ class RequestBodyError(ValueError):
         self.status = status
 
 
+def _configure_utf8_stdio() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def serve_stdio(service: GeminiMateService) -> None:
+    _configure_utf8_stdio()
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -291,6 +302,7 @@ def serve_stdio_bridge(
     fallback_factory: Callable[[], GeminiMateService] | None = None,
     allow_sse_notify: bool = True,
 ) -> None:
+    _configure_utf8_stdio()
     bridge = StdioHttpBridge(
         mcp_port=mcp_port,
         console_port=console_port,
