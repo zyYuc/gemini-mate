@@ -32,11 +32,14 @@
 
 1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
-3. 由于开源构建未使用付费 Apple 开发者账号进行公证，首次双击前在「终端」运行一次以下放行命令：
+3. **首次启动建议走 Finder 放行**：本项目暂未购买 Apple Developer ID 公证证书，所以 macOS 可能提示“无法验证开发者”或“已损坏”。按住 `Control` 点击应用，选择 **打开**，再确认 **打开**。这不是文件损坏，而是 macOS 对互联网下载应用的首次检查。
+4. 如果仍被拦截，打开 **系统设置 → 隐私与安全性**，在“已阻止 GeminiMate”旁点击 **仍要打开**，输入登录密码并确认。
+5. 只有前两种方式都失败时，才在「终端」运行下面的兜底命令：
    ```bash
-   xattr -cr ~/Applications/GeminiMate.app
+   xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app
    open ~/Applications/GeminiMate.app
    ```
+   如果应用放在 `/Applications`，请替换命令中的路径。不要执行针对整个磁盘或整个 `~/Applications` 的清除命令。
 
 #### 方式 B：Windows 独立桌面版（免装 Python）
 
@@ -289,7 +292,7 @@ open ~/Applications/GeminiMate.app
 ## 6. 常见问题与排错（FAQ）
 
 1. **双击打不开，提示“已损坏”或“无法验证开发者”怎么办？**
-   - 开源免费软件未购买苹果官方付费公证证书。在终端执行 `xattr -cr ~/Applications/GeminiMate.app` 清除隔离标记即可正常打开。
+   - 先在 Finder 中按住 `Control` 点击应用并选择 **打开**；仍被拦截时到 **系统设置 → 隐私与安全性 → 仍要打开**。最后才执行 `xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app`。当前开源包只有临时签名，没有付费 Apple Developer ID 公证。
 2. **启动「临时隧道（trycloudflare.com）」提示 `429` 或 `1015` 限流怎么办？**
    - 这是 Cloudflare 免费临时隧道的公开 IP 频次限制：请等待 1～2 分钟再试，或切换代理节点；长期使用建议改用免费的 **固定隧道（Named Tunnel）**。
 3. **默认端口 `8890` 或 `28890` 与我电脑上的其他软件冲突怎么办？**

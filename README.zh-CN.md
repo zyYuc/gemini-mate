@@ -65,12 +65,15 @@ flowchart LR
 ### 方式一：macOS 免编译安装包（推荐）
 
 1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.1.0-macOS.zip`。
-2. 解压后将 `GeminiMate.app` 拖入 `~/Applications` 或 `/Applications`。
-3. 由于开源发布包采用本地签名（未购买付费 Apple 公证签名），首次打开前请在终端执行一次放行命令移除隔离属性：
+2. 双击解压，将 `GeminiMate.app` 拖入 `~/Applications` 或 `/Applications`。
+3. **首次打开请不要直接双击**：本项目目前没有 Apple Developer ID 公证证书，macOS 可能提示“无法验证开发者”或“已损坏”。请在 Finder 中按住 `Control` 点击 `GeminiMate.app`，选择 **打开**，再在弹窗中确认 **打开**。这是 macOS 对首次下载应用的安全检查，不代表压缩包真的损坏。
+4. 如果仍被拦截：打开 **系统设置 → 隐私与安全性**，向下找到“已阻止 GeminiMate”，点击 **仍要打开**，输入登录密码后再次确认。
+5. 最后才使用终端兜底（只移除该应用的下载隔离标记，不要对整个磁盘执行）：
    ```bash
-   xattr -cr ~/Applications/GeminiMate.app
+   xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app
    open ~/Applications/GeminiMate.app
    ```
+   若你放在 `/Applications`，把命令中的路径改成 `/Applications/GeminiMate.app`。
 
 ### 方式二：Windows 免安装桌面版（零 Python 环境要求）
 

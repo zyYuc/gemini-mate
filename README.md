@@ -65,12 +65,15 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 ### Option 1: macOS Prebuilt App (Recommended)
 
 1. Download `GeminiMate-v1.1.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
-2. Unzip and move `GeminiMate.app` into `~/Applications` or `/Applications`.
-3. Because open-source builds are ad-hoc signed (not notarized with a paid Apple Developer ID), clear the macOS quarantine attribute once before opening:
+2. Double-click the archive and move `GeminiMate.app` into `~/Applications` or `/Applications`.
+3. **Do not double-click it first**: this project currently has no Apple Developer ID notarization. macOS may say “cannot verify the developer” or “is damaged”. In Finder, hold **Control**, click `GeminiMate.app`, choose **Open**, then confirm **Open**. This is macOS’s first-download security check; it does not mean the archive is corrupt.
+4. If macOS still blocks it, open **System Settings → Privacy & Security**, find the blocked GeminiMate message, click **Open Anyway**, enter your login password, and confirm.
+5. Use Terminal only as a fallback (remove the quarantine flag from this app only):
    ```bash
-   xattr -cr ~/Applications/GeminiMate.app
+   xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app
    open ~/Applications/GeminiMate.app
    ```
+   If you used `/Applications`, replace the path accordingly.
 
 ### Option 2: Windows Prebuilt Package (Zero Python Required)
 

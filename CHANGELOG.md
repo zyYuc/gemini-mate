@@ -8,6 +8,8 @@ All notable changes to **GeminiMate** are documented in this file.
 ## [Unreleased]
 
 ### Added & Improved / 新增与改进
+- **Beginner-friendly macOS installation guidance**: Added Finder **Control-click → Open**, **System Settings → Privacy & Security → Open Anyway**, and a narrowly scoped Terminal fallback for the current non-notarized macOS package.
+  补充 macOS 新手安装路径：优先使用 Finder「按住 Control 点击 → 打开」、系统设置「隐私与安全性 → 仍要打开」，终端命令仅作为最后兜底，且只移除应用自身的隔离标记。
 - **Background Jobs & Responsive MCP**: Added background `bash` jobs with status, output, and termination controls; capped synchronous local and SSH calls at `240s`; kept `stdio` requests responsive during slow tools and stopped subprocesses when HTTP clients disconnect.
   新增后台 `bash` 任务的状态查询、输出读取与终止能力；将本机命令和 SSH 同步等待上限收紧至 `240` 秒；慢工具执行期间仍可响应 `stdio` 请求，并在 HTTP 客户端断开时中止对应子进程。
 - **SSH Failover & Reachability**: Added optional fallback hosts and `wait_reachable`; retry commands only after clear SSH connection failures to avoid repeating timed-out or ambiguous operations; preserve both head and tail when folding long output.

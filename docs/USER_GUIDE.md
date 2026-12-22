@@ -32,11 +32,14 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 1. Download `GeminiMate-v1.1.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
-3. Because open-source releases are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the macOS quarantine attribute once before the first launch:
+3. **Use Finder’s first-open flow**: this project is not notarized with an Apple Developer ID, so macOS may say “cannot verify the developer” or “is damaged”. Control-click the app, choose **Open**, and confirm **Open**. This is macOS’s download security check, not proof that the archive is corrupt.
+4. If it is still blocked, open **System Settings → Privacy & Security**, find the blocked GeminiMate message, click **Open Anyway**, enter your login password, and confirm.
+5. Only if those GUI steps fail, use Terminal as a fallback:
    ```bash
-   xattr -cr ~/Applications/GeminiMate.app
+   xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app
    open ~/Applications/GeminiMate.app
    ```
+   Replace the path with `/Applications/GeminiMate.app` if that is where you installed it. Do not clear attributes for the whole disk or Applications folder.
 
 #### Option B: Windows Prebuilt Release (Zero Python Required)
 
@@ -239,7 +242,7 @@ Local bypass is granted **only** when all 5 checks pass simultaneously:
 ## 6. Troubleshooting & FAQ
 
 1. **macOS says `"GeminiMate.app" is damaged` or cannot be verified when opening.**
-   - Open-source builds are ad-hoc signed without a paid Apple notarization certificate. Run `xattr -cr ~/Applications/GeminiMate.app` once in Terminal and reopen.
+   - First Control-click the app in Finder and choose **Open**. If it remains blocked, use **System Settings → Privacy & Security → Open Anyway**. As a last resort run `xattr -dr com.apple.quarantine ~/Applications/GeminiMate.app` and reopen. The release is ad-hoc signed and not notarized with a paid Apple Developer ID.
 2. **Quick Tunnel returns HTTP `429` or `1015` rate-limit errors.**
    - Cloudflare's free `trycloudflare.com` endpoint applies IP rate limits. Wait 1–2 minutes before retrying, or switch to a persistent **Named Tunnel** for daily use.
 3. **Ports `8890` or `28890` conflict with another local tool.**
