@@ -56,6 +56,18 @@ class WorkflowGuide:
         header = "Project rules (injected once per session)" if config.get("language") == "en-US" else "项目工作规矩（本会话仅提示一次）"
         return f"{header}\n\n" + "\n\n".join(sections)[: self.max_chars]
 
+    @staticmethod
+    def _uses_status_md(root: Path) -> bool:
+        if (root / "tasks" / "STATUS.md").is_file():
+            return True
+        agents_md = root / "AGENTS.md"
+        if agents_md.is_file():
+            try:
+                return "tasks/STATUS.md" in agents_md.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return False
+        return False
+
     def after_change(self) -> str | None:
         config = load_config()
         root = self.workspace.root
@@ -66,8 +78,13 @@ class WorkflowGuide:
             if workspace_id in self._first_change_seen:
                 return None
             self._first_change_seen.add(workspace_id)
+        use_status = self._uses_status_md(root)
         if config.get("language") == "en-US":
+            if use_status:
+                return "\n\nPlease track steps in `tasks/todo.md`, mark completed items, and update `tasks/STATUS.md` with changed files and verification results when finishing."
             return "\n\nPlease track steps in `tasks/todo.md`, mark completed items, and append changed files plus verification results to `tasks/summary.md` when finishing."
+        if use_status:
+            return "\n\n请在本项目的 `tasks/todo.md` 记录本次工作清单，完工时勾选完成项，并同步更新 `tasks/STATUS.md` 记录改动文件与验证结果。"
         return "\n\n请在本项目的 `tasks/todo.md` 记录本次工作清单，完工时勾选完成项，并把改动文件与验证结果追加到 `tasks/summary.md`。"
 
     def read_rules(self) -> dict[str, Any]:

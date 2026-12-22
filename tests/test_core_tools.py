@@ -641,6 +641,280 @@ class CoreToolsTests(unittest.TestCase):
         fb_by_id = {item["id"]: item for item in fb_lines if "id" in item}
         self.assertIn("from_http_core", fb_by_id[3]["result"]["content"][0]["text"])
 
+    def test_bash_timeout_cap_240_and_background_job_lifecycle(self):
+        bash_def = next(d for d in self.service.tool_definitions() if d["name"] == "bash")
+        self.assertEqual(bash_def["inputSchema"]["properties"]["timeout"]["maximum"], 240)
+        self.assertIn("background", bash_def["inputSchema"]["properties"])
+
+        # 超大 timeout 同步执行会被压到 240s（通过验证 schema 与 JSON-RPC 参数校验拒绝 241）
+        bad_timeout = self.service.handle_jsonrpc({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {"name": "bash", "arguments": {"command": "echo hi", "timeout": 241}},
+        })
+        self.assertEqual(bad_timeout["error"]["code"], -32602)
+
+        self.service.guard.set_control(mode="bypass")
+        started = self.service.call_tool("bash", {
+            "command": "python3 -c \"import time; print('JOB_LINE_1', flush=True); time.sleep(0.25); print('JOB_LINE_2', flush=True)\"",
+            "background": True,
+        })
+        self.assertEqual(started["status"], "running")
+        self.assertTrue(started["background"])
+        jid = started["job_id"]
+
+        listed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_status", "arguments": {}})
+        self.assertTrue(any(item["job_id"] == jid for item in listed["jobs"]))
+
+        deadline = time.monotonic() + 5.0
+        cur_status = "running"
+        while time.monotonic() < deadline:
+            st = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_status", "arguments": {"job_id": jid}})
+            cur_status = st["status"]
+            if cur_status != "running":
+                break
+            time.sleep(0.1)
+        self.assertEqual(cur_status, "exited")
+
+        out = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_output", "arguments": {"job_id": jid}})
+        self.assertIn("JOB_LINE_1", out["output"])
+        self.assertIn("JOB_LINE_2", out["output"])
+
+        # 测试 job_kill 终止长期后台任务
+        long_job = self.service.call_tool("bash", {
+            "command": "python3 -c \"import time; print('KILL_ME', flush=True); time.sleep(20)\"",
+            "background": True,
+        })
+        killed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_kill", "arguments": {"job_id": long_job["job_id"]}})
+        self.assertTrue(killed["killed"])
+        time.sleep(0.2)
+        st_killed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_status", "arguments": {"job_id": long_job["job_id"]}})
+        self.assertEqual(st_killed["status"], "killed")
+
+    def test_bash_cancel_event_terminates_running_subprocess(self):
+        import threading
+
+        self.service.guard.set_control(mode="bypass")
+        cancel_ev = threading.Event()
+        box: list[dict] = []
+
+        def _run() -> None:
+            self.service.guard.set_request_cancel_event(cancel_ev)
+            try:
+                box.append(self.service.call_tool("bash", {"command": "python3 -c \"import time; time.sleep(15)\"", "timeout": 30}))
+            finally:
+                self.service.guard.set_request_cancel_event(None)
+
+        t0 = time.monotonic()
+        worker = threading.Thread(target=_run)
+        worker.start()
+        deadline = time.monotonic() + 3.0
+        while not self.service.guard._active_processes and time.monotonic() < deadline:
+            time.sleep(0.05)
+        cancel_ev.set()
+        worker.join(timeout=4.0)
+        elapsed = time.monotonic() - t0
+        self.assertFalse(worker.is_alive())
+        self.assertLess(elapsed, 4.0)
+        self.assertEqual(box[0]["exit_code"], 130)
+        self.assertIn("断开连接", box[0]["output"])
+
+    def test_serve_stdio_handles_ping_concurrently_during_slow_tool(self):
+        import io
+        import threading
+        from core.mcp_server import serve_stdio
+
+        self.service.guard.set_control(mode="bypass")
+        r_fd, w_fd = os.pipe()
+        in_stream = os.fdopen(r_fd, "r", encoding="utf-8")
+        out_buf = io.StringIO()
+
+        def _fake_write(data: str) -> int:
+            out_buf.write(data)
+            return len(data)
+
+        class _OutProxy:
+            def write(self, data: str) -> int:
+                return _fake_write(data)
+            def flush(self) -> None:
+                pass
+
+        out_proxy = _OutProxy()
+
+        def _serve() -> None:
+            with patch.object(sys, "stdin", in_stream), patch.object(sys, "stdout", out_proxy):
+                serve_stdio(self.service)
+
+        server_thread = threading.Thread(target=_serve, daemon=True)
+        server_thread.start()
+        with os.fdopen(w_fd, "w", encoding="utf-8") as writer:
+            writer.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+            writer.flush()
+            writer.write(json.dumps({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "bash", "arguments": {"command": "python3 -c \"import time; time.sleep(0.8); print('SLOW_DONE')\""}},
+            }) + "\n")
+            writer.flush()
+            time.sleep(0.08)
+            t_ping = time.monotonic()
+            writer.write(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {}}) + "\n")
+            writer.flush()
+            deadline = time.monotonic() + 0.5
+            ping_seen_at = None
+            while time.monotonic() < deadline:
+                for line in out_buf.getvalue().splitlines():
+                    if '"id": 3' in line or '"id":3' in line:
+                        ping_seen_at = time.monotonic()
+                        break
+                if ping_seen_at is not None:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(ping_seen_at, f"ping 未在慢请求结束前返回: {out_buf.getvalue()!r}")
+            self.assertLess(ping_seen_at - t_ping, 0.5)
+        server_thread.join(timeout=4.0)
+        in_stream.close()
+        lines = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
+        ids = {item["id"] for item in lines}
+        self.assertEqual(ids, {1, 2, 3})
+
+    def test_stdio_bridge_timeout_does_not_retry_or_fallback(self):
+        import io
+        import urllib.error
+        from core.mcp_server import StdioHttpBridge
+
+        fallback_calls = 0
+
+        def _fallback():
+            nonlocal fallback_calls
+            fallback_calls += 1
+            return self.service
+
+        for exc in (TimeoutError("timed out"), urllib.error.URLError(TimeoutError("read timed out"))):
+            with self.subTest(exc=type(exc).__name__):
+                bridge = StdioHttpBridge(fallback_factory=_fallback, allow_sse_notify=False, stdout=io.StringIO())
+                post_calls = 0
+
+                def _timeout_post(message, *, timeout=300.0):
+                    nonlocal post_calls
+                    post_calls += 1
+                    raise exc
+
+                with patch.object(bridge, "probe_live_core", return_value=True), patch.object(
+                    bridge, "_post_http", side_effect=_timeout_post
+                ):
+                    resp = bridge.handle_message({"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": {"name": "read", "arguments": {"path": "a.txt"}}})
+                    self.assertIsNotNone(resp)
+                    self.assertEqual(resp["id"], 42)
+                    self.assertEqual(resp["error"]["code"], -32000)
+                    self.assertIn("超时", resp["error"]["message"])
+                    self.assertEqual(post_calls, 1)
+                    self.assertTrue(bridge._use_http)
+                    self.assertEqual(fallback_calls, 0)
+                    # 通知型消息超时也直接返回 None，不重试也不回退
+                    notify_resp = bridge.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+                    self.assertIsNone(notify_resp)
+                    self.assertEqual(post_calls, 2)
+                    self.assertTrue(bridge._use_http)
+                    self.assertEqual(fallback_calls, 0)
+
+    def test_serve_stdio_bridge_handles_ping_concurrently_during_slow_tool(self):
+        import io
+        import threading
+        from core.mcp_server import StdioHttpBridge, serve_stdio_bridge
+
+        r_fd, w_fd = os.pipe()
+        in_stream = os.fdopen(r_fd, "r", encoding="utf-8")
+        out_buf = io.StringIO()
+        out_lock = threading.Lock()
+
+        class _OutProxy:
+            def write(self, data: str) -> int:
+                with out_lock:
+                    out_buf.write(data)
+                return len(data)
+
+            def flush(self) -> None:
+                pass
+
+        def _fake_post(self_bridge, message, *, timeout=300.0):
+            method = message.get("method")
+            req_id = message.get("id")
+            if method == "initialize":
+                payload = {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2025-03-26", "capabilities": {"tools": {"listChanged": True}}}}
+                return 200, {}, json.dumps(payload).encode("utf-8")
+            if method == "tools/call":
+                time.sleep(0.8)
+                payload = {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": "SLOW_BRIDGE_OK"}], "isError": False}}
+                return 200, {}, json.dumps(payload).encode("utf-8")
+            if method == "ping":
+                payload = {"jsonrpc": "2.0", "id": req_id, "result": {}}
+                return 200, {}, json.dumps(payload).encode("utf-8")
+            return 202, {}, b""
+
+        def _serve() -> None:
+            with patch.object(sys, "stdin", in_stream), patch.object(sys, "stdout", _OutProxy()), patch.object(
+                StdioHttpBridge, "probe_live_core", return_value=True
+            ), patch.object(StdioHttpBridge, "_post_http", _fake_post), patch.object(
+                StdioHttpBridge, "_ensure_sse_listener", lambda self_b: None
+            ):
+                serve_stdio_bridge(allow_sse_notify=False)
+
+        server_thread = threading.Thread(target=_serve, daemon=True)
+        server_thread.start()
+        try:
+            with os.fdopen(w_fd, "w", encoding="utf-8") as writer:
+                writer.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+                writer.flush()
+                writer.write(json.dumps({
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "bash", "arguments": {"command": "echo slow"}},
+                }) + "\n")
+                writer.flush()
+                time.sleep(0.08)
+                t_ping = time.monotonic()
+                writer.write(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {}}) + "\n")
+                writer.flush()
+                deadline = time.monotonic() + 0.5
+                ping_seen_at = None
+                while time.monotonic() < deadline:
+                    with out_lock:
+                        snap = out_buf.getvalue()
+                    for line in snap.splitlines():
+                        if '"id": 3' in line or '"id":3' in line:
+                            ping_seen_at = time.monotonic()
+                            break
+                    if ping_seen_at is not None:
+                        break
+                    time.sleep(0.02)
+                self.assertIsNotNone(ping_seen_at, f"ping 未在慢请求结束前返回: {out_buf.getvalue()!r}")
+                self.assertLess(ping_seen_at - t_ping, 0.5)
+            server_thread.join(timeout=4.0)
+            lines = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
+            ids = {item["id"] for item in lines}
+            self.assertEqual(ids, {1, 2, 3})
+        finally:
+            in_stream.close()
+
+    def test_guard_begin_end_run_does_not_emit_tools_changed_but_set_control_does(self):
+        sub = self.service.events.subscribe()
+        try:
+            self.service.guard.begin_run("read", "a.txt")
+            self.service.guard.end_run()
+            run_events = []
+            while not sub.empty():
+                run_events.append(sub.get_nowait().get("type"))
+            self.assertEqual(run_events, ["control", "control"])
+            self.assertNotIn("tools_changed", run_events)
+
+            self.service.guard.set_control(mode="bypass")
+            ctrl_events = []
+            while not sub.empty():
+                ctrl_events.append(sub.get_nowait().get("type"))
+            self.assertEqual(ctrl_events, ["control", "tools_changed"])
+        finally:
+            self.service.events.unsubscribe(sub)
+
 
 if __name__ == "__main__":
     unittest.main()

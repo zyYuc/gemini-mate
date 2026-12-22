@@ -11,7 +11,9 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,8 @@ class CoreTools:
         self.time_machine = time_machine
         self.ledger = ledger
         self.workflow = workflow
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._jobs_lock = threading.Lock()
 
     def read(self, path: str, offset: int = 1, limit: int = 800) -> dict[str, Any]:
         self.guard.authorize("read", path, risky=False)
@@ -159,7 +163,268 @@ class CoreTools:
                 added += after_end - after_start
         return added, removed
 
-    def bash(self, command: str, timeout: int | None = None) -> dict[str, Any]:
+    def _build_bash_exec(self, command: str, root: Path, scratch: Path | None = None) -> tuple[list[str], dict[str, str]]:
+        security_rules = load_config().get("security_rules", {})
+        sandbox_enabled = bool(security_rules.get("sandbox_enabled", True))
+        allow_network = bool(security_rules.get("allow_network", False))
+        use_sandbox = sandbox_enabled and (IS_MACOS or sandbox_supported())
+        if use_sandbox:
+            if scratch is None:
+                raise RuntimeError("沙盒执行缺少临时目录")
+            sandbox = self._sandbox_command(
+                command,
+                root,
+                scratch,
+                self.workspace,
+                allow_network=allow_network,
+            )
+            env = {
+                "PATH": os.pathsep.join(
+                    path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                    if Path(path).exists()
+                ),
+                "HOME": str(scratch),
+                "PWD": str(root),
+                "TMPDIR": str(scratch),
+                "LANG": "en_US.UTF-8",
+            }
+            return sandbox, env
+        env = os.environ.copy()
+        if not IS_WINDOWS:
+            base_bins = [
+                path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+                if Path(path).exists()
+            ]
+            existing_bins = [item for item in env.get("PATH", "").split(os.pathsep) if item]
+            merged_bins = list(dict.fromkeys([*base_bins, *existing_bins]))
+            env["PATH"] = os.pathsep.join(merged_bins)
+            env.setdefault("LANG", "en_US.UTF-8")
+        else:
+            env.setdefault("PYTHONIOENCODING", "utf-8")
+        env["PWD"] = str(root)
+        return resolve_shell_argv(command), env
+
+    def _prune_finished_jobs(self) -> None:
+        finished_ids = [
+            jid for jid, info in self._jobs.items()
+            if info.get("status") != "running"
+        ]
+        if len(finished_ids) <= 50:
+            return
+        finished_ids.sort(key=lambda jid: float(self._jobs[jid].get("finished_at") or 0.0))
+        for jid in finished_ids[:-50]:
+            self._jobs.pop(jid, None)
+
+    def _start_background_bash(self, command: str, root: Path, risky: bool, max_seconds: int) -> dict[str, Any]:
+        security_rules = load_config().get("security_rules", {})
+        use_sandbox = bool(security_rules.get("sandbox_enabled", True)) and (IS_MACOS or sandbox_supported())
+        scratch_ctx: tempfile.TemporaryDirectory[str] | None = (
+            tempfile.TemporaryDirectory(prefix="geminimate-bg-sandbox-") if use_sandbox else None
+        )
+        scratch_path = Path(scratch_ctx.name).resolve() if scratch_ctx is not None else None
+        try:
+            argv, env = self._build_bash_exec(command, root, scratch_path)
+            log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
+            log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            job_id = f"job-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+            log_path = log_dir / f"{job_id}.log"
+            log_path.write_text("", encoding="utf-8")
+            safe_chmod(log_path, 0o600)
+            process = subprocess.Popen(
+                argv,
+                cwd=root,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                **popen_group_kwargs(),
+            )
+        except Exception:
+            if scratch_ctx is not None:
+                scratch_ctx.cleanup()
+            raise
+
+        self.guard.register_process(process)
+        started_wall = time.time()
+        started_mono = time.monotonic()
+        with self._jobs_lock:
+            self._prune_finished_jobs()
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "command": command,
+                "workspace": str(root),
+                "pid": process.pid,
+                "status": "running",
+                "exit_code": None,
+                "started_at": started_wall,
+                "finished_at": None,
+                "duration_ms": 0,
+                "log_file": log_path.name,
+                "log_path": str(log_path),
+                "max_seconds": max_seconds,
+                "process": process,
+                "kill_requested": False,
+            }
+
+        def _worker() -> None:
+            timed_out = False
+            try:
+                def _pump_output() -> None:
+                    if process.stdout is None:
+                        return
+                    with log_path.open("a", encoding="utf-8", errors="replace") as handle:
+                        for chunk in iter(lambda: process.stdout.readline(), ""):
+                            handle.write(chunk)
+                            handle.flush()
+
+                pump_thread = threading.Thread(target=_pump_output, name=f"gm-{job_id}-io", daemon=True)
+                pump_thread.start()
+                deadline = started_mono + max_seconds
+                while process.poll() is None:
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        terminate_process_tree(process, force=True)
+                        break
+                    time.sleep(0.2)
+                pump_thread.join(timeout=2.0)
+                if process.stdout is not None:
+                    process.stdout.close()
+                rc = process.wait(timeout=2.0) if process.poll() is None else int(process.returncode or 0)
+                if timed_out:
+                    with log_path.open("a", encoding="utf-8", errors="replace") as handle:
+                        handle.write(f"\n后台任务超过上限 {max_seconds} 秒，已终止。\n")
+                    rc = 124
+            except Exception as err:
+                rc = 1
+                try:
+                    with log_path.open("a", encoding="utf-8", errors="replace") as handle:
+                        handle.write(f"\n[后台任务异常] {err}\n")
+                except OSError:
+                    pass
+            finally:
+                self.guard.unregister_process(process)
+                self._terminate_remaining_group(process.pid)
+                if scratch_ctx is not None:
+                    try:
+                        scratch_ctx.cleanup()
+                    except OSError:
+                        pass
+                finished_wall = time.time()
+                duration_ms = int((time.monotonic() - started_mono) * 1000)
+                with self._jobs_lock:
+                    rec = self._jobs.get(job_id)
+                    if rec is not None:
+                        if rec.get("kill_requested"):
+                            rec["status"] = "killed"
+                        elif timed_out:
+                            rec["status"] = "timed_out"
+                        else:
+                            rec["status"] = "exited"
+                        rec["exit_code"] = rc
+                        rec["finished_at"] = finished_wall
+                        rec["duration_ms"] = duration_ms
+                        rec["process"] = None
+
+        threading.Thread(target=_worker, name=f"gm-{job_id}", daemon=True).start()
+        event = self.ledger.record({"tool": "bash", "target": f"[background] {command}", "workspace": str(root), "duration_ms": 0, "denied": False})
+        return {
+            "job_id": job_id,
+            "status": "running",
+            "background": True,
+            "pid": process.pid,
+            "command": command,
+            "log_file": log_path.name,
+            "event": event,
+            "workflow_hint": self.workflow.after_change() if risky else None,
+            "hint": "任务已在后台启动。请通过 extension_hub 调用 tool:job_status 或 tool:job_output 查询进度与输出，或 tool:job_kill 终止。",
+        }
+
+    def job_status(self, job_id: str | None = None) -> dict[str, Any]:
+        with self._jobs_lock:
+            if job_id:
+                rec = self._jobs.get(str(job_id).strip())
+                if rec is None:
+                    raise FileNotFoundError(f"找不到后台任务：{job_id}")
+                elapsed = rec["duration_ms"] if rec["status"] != "running" else int((time.time() - rec["started_at"]) * 1000)
+                return {
+                    "job_id": rec["job_id"],
+                    "status": rec["status"],
+                    "exit_code": rec["exit_code"],
+                    "pid": rec["pid"],
+                    "command": rec["command"],
+                    "log_file": rec["log_file"],
+                    "duration_ms": elapsed,
+                }
+            items = []
+            for rec in sorted(self._jobs.values(), key=lambda x: float(x["started_at"]), reverse=True):
+                elapsed = rec["duration_ms"] if rec["status"] != "running" else int((time.time() - rec["started_at"]) * 1000)
+                items.append({
+                    "job_id": rec["job_id"],
+                    "status": rec["status"],
+                    "exit_code": rec["exit_code"],
+                    "pid": rec["pid"],
+                    "command": rec["command"][:160],
+                    "log_file": rec["log_file"],
+                    "duration_ms": elapsed,
+                })
+            return {"jobs": items, "count": len(items)}
+
+    def job_output(self, job_id: str, tail_lines: int = 80, offset: int | None = None, limit: int | None = None) -> dict[str, Any]:
+        jid = str(job_id or "").strip()
+        if not jid:
+            raise ValueError("job_id 不能为空")
+        with self._jobs_lock:
+            rec = self._jobs.get(jid)
+            if rec is None:
+                raise FileNotFoundError(f"找不到后台任务：{jid}")
+            status = rec["status"]
+            exit_code = rec["exit_code"]
+            log_path = Path(rec["log_path"])
+            elapsed = rec["duration_ms"] if status != "running" else int((time.time() - rec["started_at"]) * 1000)
+        text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        lines = text.splitlines()
+        total = len(lines)
+        if offset is not None:
+            start = max(1, int(offset))
+            lim = max(1, min(300, int(limit or 120)))
+            end = min(total, start + lim - 1)
+        else:
+            tail = max(1, min(300, int(tail_lines or 80)))
+            start = max(1, total - tail + 1) if total else 1
+            end = total
+        content = "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)) if total else ""
+        return {
+            "job_id": jid,
+            "status": status,
+            "exit_code": exit_code,
+            "duration_ms": elapsed,
+            "total_lines": total,
+            "start_line": start if total else 0,
+            "end_line": end,
+            "output": content,
+        }
+
+    def job_kill(self, job_id: str) -> dict[str, Any]:
+        jid = str(job_id or "").strip()
+        if not jid:
+            raise ValueError("job_id 不能为空")
+        with self._jobs_lock:
+            rec = self._jobs.get(jid)
+            if rec is None:
+                raise FileNotFoundError(f"找不到后台任务：{jid}")
+            process = rec.get("process")
+            cur_status = rec["status"]
+            was_running = cur_status == "running" and process is not None
+            if was_running:
+                rec["kill_requested"] = True
+        if was_running and process is not None:
+            terminate_process_tree(process, force=True)
+            self._terminate_remaining_group(process.pid)
+        return {"job_id": jid, "killed": was_running, "status": "killed" if was_running else cur_status}
+
+    def bash(self, command: str, timeout: int | None = None, background: bool = False) -> dict[str, Any]:
         root = self.workspace.root
         if root is None:
             raise WorkspaceError("请先在控制台选择一个项目文件夹")
@@ -168,50 +433,24 @@ class CoreTools:
         settings = load_config().get("tool_settings", {})
         security_rules = load_config().get("security_rules", {})
         sandbox_enabled = bool(security_rules.get("sandbox_enabled", True))
-        allow_network = bool(security_rules.get("allow_network", False))
         default_timeout = int(settings.get("command_timeout", 60) or 60)
         effective_timeout = default_timeout if timeout is None else int(timeout)
-        timeout = max(1, min(effective_timeout, 7200))
         risky = self.guard.command_is_risky(command)
         self.guard.authorize("bash", command, risky=risky)
+        if background:
+            bg_max = max(30, min(int(timeout or 7200), 7200))
+            return self._start_background_bash(command, root, risky, bg_max)
+        timeout = max(1, min(effective_timeout, 240))
         started = time.monotonic()
         use_sandbox = sandbox_enabled and (IS_MACOS or sandbox_supported())
         if use_sandbox:
             with tempfile.TemporaryDirectory(prefix="geminimate-sandbox-") as temporary_directory:
                 scratch = Path(temporary_directory).resolve()
-                sandbox = self._sandbox_command(
-                    command,
-                    root,
-                    scratch,
-                    self.workspace,
-                    allow_network=allow_network,
-                )
-                env = {
-                    "PATH": os.pathsep.join(
-                        path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-                        if Path(path).exists()
-                    ),
-                    "HOME": str(scratch),
-                    "PWD": str(root),
-                    "TMPDIR": str(scratch),
-                    "LANG": "en_US.UTF-8",
-                }
-                output, return_code = self._run_bash_subprocess(sandbox, root, env, timeout)
+                argv, env = self._build_bash_exec(command, root, scratch)
+                output, return_code = self._run_bash_subprocess(argv, root, env, timeout)
         else:
-            env = os.environ.copy()
-            if not IS_WINDOWS:
-                base_bins = [
-                    path for path in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-                    if Path(path).exists()
-                ]
-                existing_bins = [item for item in env.get("PATH", "").split(os.pathsep) if item]
-                merged_bins = list(dict.fromkeys([*base_bins, *existing_bins]))
-                env["PATH"] = os.pathsep.join(merged_bins)
-                env.setdefault("LANG", "en_US.UTF-8")
-            else:
-                env.setdefault("PYTHONIOENCODING", "utf-8")
-            env["PWD"] = str(root)
-            output, return_code = self._run_bash_subprocess(resolve_shell_argv(command), root, env, timeout)
+            argv, env = self._build_bash_exec(command, root)
+            output, return_code = self._run_bash_subprocess(argv, root, env, timeout)
         duration = int((time.monotonic() - started) * 1000)
         lines = output.splitlines()
         configured_limit = int(settings.get("log_fold_lines", DEFAULT_OUTPUT_LINES) or DEFAULT_OUTPUT_LINES)
@@ -224,10 +463,12 @@ class CoreTools:
             full_log_path.write_text(output, encoding="utf-8")
             safe_chmod(full_log_path, 0o600)
             full_log = str(full_log_path)
+            head_count = max(10, output_limit // 4)
+            tail_count = max(10, output_limit - head_count)
             output = "\n".join(
-                lines[: output_limit // 2]
-                + [f"……中间省略 {len(lines) - output_limit} 行，完整日志已保存为 {full_log_path.name}（可用 extension_hub 调用 tool:read_folded_log 按关键词或行号切片读取）。"]
-                + lines[-output_limit // 2 :]
+                lines[:head_count]
+                + [f"……中间省略 {len(lines) - head_count - tail_count} 行，完整日志已保存为 {full_log_path.name}（可用 extension_hub 调用 tool:read_folded_log 按关键词或行号切片读取）。"]
+                + lines[-tail_count:]
             )
         event = self.ledger.record({"tool": "bash", "target": command, "workspace": str(root), "duration_ms": duration, "denied": False})
         return {"exit_code": return_code, "output": output, "full_log": full_log, "duration_ms": duration, "event": event, "workflow_hint": self.workflow.after_change() if risky else None}
@@ -245,16 +486,47 @@ class CoreTools:
             **popen_group_kwargs(),
         )
         self.guard.register_process(process)
+        chunks: list[str] = []
+
+        def _drain() -> None:
+            if process.stdout is None:
+                return
+            for part in iter(lambda: process.stdout.read(4096), ""):
+                chunks.append(part)
+
+        reader = threading.Thread(target=_drain, name=f"gm-bash-io-{process.pid}", daemon=True)
+        reader.start()
+        cancel_event = self.guard.get_request_cancel_event()
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        cancelled = False
         try:
-            output, _ = process.communicate(timeout=timeout)
-            output = output or ""
-            return_code = int(process.returncode or 0)
-        except subprocess.TimeoutExpired:
-            terminate_process_tree(process, force=True)
-            output, _ = process.communicate()
-            output = (output or "") + f"\n命令超过 {timeout} 秒，已结束等待。"
-            return_code = 124
+            while process.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    terminate_process_tree(process, force=True)
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    terminate_process_tree(process, force=True)
+                    break
+                time.sleep(0.1)
+            reader.join(timeout=1.5)
+            output = "".join(chunks)
+            if cancelled:
+                output = (output or "") + "\n客户端已断开连接，命令已中止。"
+                return_code = 130
+            elif timed_out:
+                output = (output or "") + f"\n命令超过 {timeout} 秒，已结束等待。"
+                return_code = 124
+            else:
+                return_code = int(process.returncode or 0)
         finally:
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
             self.guard.unregister_process(process)
         self._terminate_remaining_group(process.pid)
         return output, return_code

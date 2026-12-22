@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import http.client
 import json
 import secrets
+import select
+import socket
 import sys
 import threading
 import time
@@ -41,20 +44,54 @@ def _configure_utf8_stdio() -> None:
 
 def serve_stdio(service: GeminiMateService) -> None:
     _configure_utf8_stdio()
-    for line in sys.stdin:
-        try:
-            message = json.loads(line)
-            if not isinstance(message, dict):
-                response = service._error(None, -32600, "JSON-RPC 消息必须是对象")
-            else:
-                response = service.handle_jsonrpc(message)
-        except json.JSONDecodeError as error:
-            response = service._error(None, -32700, f"JSON 格式错误：{error.msg}")
-        except Exception as error:
-            response = service._error(None, -32603, str(error))
-        if response is not None:
-            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+    write_lock = threading.Lock()
+
+    def _emit(payload: dict[str, Any] | None) -> None:
+        if payload is None:
+            return
+        line_out = json.dumps(payload, ensure_ascii=False) + "\n"
+        with write_lock:
+            sys.stdout.write(line_out)
             sys.stdout.flush()
+
+    def _handle_one(msg: dict[str, Any]) -> None:
+        try:
+            resp = service.handle_jsonrpc(msg)
+        except Exception as error:
+            resp = service._error(msg.get("id"), -32603, str(error))
+        _emit(resp)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="gm-stdio") as pool:
+        futures: list[concurrent.futures.Future[Any]] = []
+        for line in sys.stdin:
+            try:
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    _emit(service._error(None, -32600, "JSON-RPC 消息必须是对象"))
+                    continue
+                method = message.get("method")
+                if method == "initialize" or (isinstance(method, str) and method.startswith("notifications/")):
+                    _emit(service.handle_jsonrpc(message))
+                else:
+                    futures.append(pool.submit(_handle_one, message))
+                    futures = [f for f in futures if not f.done()]
+            except json.JSONDecodeError as error:
+                _emit(service._error(None, -32700, f"JSON 格式错误：{error.msg}"))
+            except Exception as error:
+                _emit(service._error(None, -32603, str(error)))
+        for fut in futures:
+            try:
+                fut.result()
+            except Exception:
+                pass
+
+
+def _is_timeout_error(error: BaseException) -> bool:
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(error, urllib.error.URLError) and isinstance(error.reason, (TimeoutError, socket.timeout)):
+        return True
+    return False
 
 
 class StdioHttpBridge:
@@ -164,7 +201,7 @@ class StdioHttpBridge:
                     if line.startswith("event:"):
                         event_name = line[6:].strip()
                     elif line == "":
-                        if event_name in {"control", "tools_changed"}:
+                        if event_name == "tools_changed":
                             self._write_message({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
                         event_name = ""
             except Exception:
@@ -196,7 +233,7 @@ class StdioHttpBridge:
             return None
         return None
 
-    def _post_http(self, message: dict[str, Any], *, timeout: float = 7300.0) -> tuple[int, dict[str, str], bytes]:
+    def _post_http(self, message: dict[str, Any], *, timeout: float = 300.0) -> tuple[int, dict[str, str], bytes]:
         endpoint = self._mcp_endpoint()
         payload = json.dumps(message, ensure_ascii=False).encode("utf-8")
 
@@ -272,7 +309,15 @@ class StdioHttpBridge:
                             self._ensure_sse_listener()
                         return json.loads(body.decode("utf-8"))
                     break
-                except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError):
+                except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError) as error:
+                    if _is_timeout_error(error):
+                        if message.get("id") is not None:
+                            return GeminiMateService._error(
+                                message.get("id"),
+                                -32000,
+                                "本地内核处理超时，已停止等待（未自动重试以避免重复执行）",
+                            )
+                        return None
                     if attempt == 0 and self.probe_live_core():
                         self._replay_session_if_needed()
                         time.sleep(0.25)
@@ -311,20 +356,40 @@ def serve_stdio_bridge(
         fallback_factory=fallback_factory,
         allow_sse_notify=allow_sse_notify,
     )
+    def _handle_one_bridge(msg: dict[str, Any]) -> None:
+        try:
+            resp = bridge.handle_message(msg)
+        except Exception as error:
+            resp = GeminiMateService._error(msg.get("id"), -32603, str(error))
+        if resp is not None:
+            bridge._write_message(resp)
+
     try:
-        for line in sys.stdin:
-            try:
-                message = json.loads(line)
-                if not isinstance(message, dict):
-                    response = GeminiMateService._error(None, -32600, "JSON-RPC 消息必须是对象")
-                else:
-                    response = bridge.handle_message(message)
-            except json.JSONDecodeError as error:
-                response = GeminiMateService._error(None, -32700, f"JSON 格式错误：{error.msg}")
-            except Exception as error:
-                response = GeminiMateService._error(None, -32603, str(error))
-            if response is not None:
-                bridge._write_message(response)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="gm-bridge") as pool:
+            futures: list[concurrent.futures.Future[Any]] = []
+            for line in sys.stdin:
+                try:
+                    message = json.loads(line)
+                    if not isinstance(message, dict):
+                        bridge._write_message(GeminiMateService._error(None, -32600, "JSON-RPC 消息必须是对象"))
+                        continue
+                    method = message.get("method")
+                    if method == "initialize" or (isinstance(method, str) and method.startswith("notifications/")):
+                        response = bridge.handle_message(message)
+                        if response is not None:
+                            bridge._write_message(response)
+                    else:
+                        futures.append(pool.submit(_handle_one_bridge, message))
+                        futures = [f for f in futures if not f.done()]
+                except json.JSONDecodeError as error:
+                    bridge._write_message(GeminiMateService._error(None, -32700, f"JSON 格式错误：{error.msg}"))
+                except Exception as error:
+                    bridge._write_message(GeminiMateService._error(None, -32603, str(error)))
+            for fut in futures:
+                try:
+                    fut.result()
+                except Exception:
+                    pass
     finally:
         bridge.close()
 
@@ -350,16 +415,19 @@ def make_http_handler(service: GeminiMateService):
 
         def _send_json(self, code: int, payload: Any, extra_headers: dict[str, str] | None = None, head_only: bool = False) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            for key, value in (extra_headers or {}).items():
-                self.send_header(key, value)
-            self.end_headers()
-            if not head_only:
-                self.wfile.write(body)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                for key, value in (extra_headers or {}).items():
+                    self.send_header(key, value)
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
 
         def _send_html(self, code: int, document: str) -> None:
             body = document.encode("utf-8")
@@ -661,7 +729,49 @@ def make_http_handler(service: GeminiMateService):
                 if not isinstance(message, dict):
                     self._send_json(400, service._error(None, -32600, "JSON-RPC 消息必须是对象"))
                     return
-                response = service.handle_jsonrpc(message)
+                if message.get("method") == "tools/call":
+                    cancel_event = threading.Event()
+                    done_event = threading.Event()
+                    conn = getattr(self, "connection", None)
+                    has_sock = False
+                    if conn is not None and callable(getattr(conn, "fileno", None)):
+                        try:
+                            has_sock = conn.fileno() >= 0
+                        except (OSError, ValueError):
+                            has_sock = False
+
+                    def _watch_disconnect() -> None:
+                        while not done_event.wait(0.25):
+                            try:
+                                readable, _, exceptional = select.select([conn], [], [conn], 0.0)
+                                if exceptional:
+                                    cancel_event.set()
+                                    break
+                                if readable:
+                                    peek = conn.recv(1, socket.MSG_PEEK)
+                                    if not peek:
+                                        cancel_event.set()
+                                        break
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                cancel_event.set()
+                                break
+                            except (ValueError, TypeError, AttributeError):
+                                break
+
+                    watcher: threading.Thread | None = None
+                    if has_sock:
+                        watcher = threading.Thread(target=_watch_disconnect, name="gm-http-disconnect-watch", daemon=True)
+                        watcher.start()
+                    service.guard.set_request_cancel_event(cancel_event)
+                    try:
+                        response = service.handle_jsonrpc(message)
+                    finally:
+                        done_event.set()
+                        service.guard.set_request_cancel_event(None)
+                        if watcher is not None:
+                            watcher.join(timeout=0.5)
+                else:
+                    response = service.handle_jsonrpc(message)
             except (ValueError, json.JSONDecodeError):
                 self.send_error(400)
                 return

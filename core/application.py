@@ -211,12 +211,13 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "bash",
-        "description": "在授权工作区运行受系统沙盒限制的命令，禁止网络访问和工作区外文件读写。长耗时任务请直接传大 timeout（最高 7200 秒）或单条 while 循环等待到底，勿拆成多次短 sleep 轮询；未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。",
+        "description": "在授权工作区运行受系统沙盒限制的命令，禁止网络访问和工作区外文件读写。单次同步最长 240 秒；超过 4 分钟的任务请传 background=true 在后台运行（用 extension_hub 调用 tool:job_status / tool:job_output 查询结果），勿拆成多次短 sleep 轮询；未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "在主工作区根目录执行的命令。"},
-                "timeout": {"type": "integer", "minimum": 1, "maximum": 7200, "description": "超时秒数，默认 60 秒，最高 7200 秒。"},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 240, "description": "同步等待超时秒数，默认 60 秒，最高 240 秒；超 4 分钟请改传 background=true。"},
+                "background": {"type": "boolean", "description": "设为 true 时在后台运行并立即返回 job_id，用 extension_hub 调用 tool:job_status / tool:job_output 查询结果。"},
             },
             "required": ["command"],
         },
@@ -269,10 +270,15 @@ EXTERNAL_MCP_INPUT_SCHEMA: dict[str, Any] = {
 REMOTE_SSH_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["list", "run", "test"], "description": "list 列出已启用远程主机、run 在远端执行命令、test 探测连接状态。"},
-        "host": {"type": "string", "description": "远程主机别名（action=run 时必填，action=test 时可选）。"},
+        "action": {
+            "type": "string",
+            "enum": ["list", "run", "test", "wait_reachable"],
+            "description": "list 列出已启用远程主机、run 在远端执行命令（支持备用地址自动切换）、test 探测连接状态、wait_reachable 轮询等待主机恢复可达。",
+        },
+        "host": {"type": "string", "description": "远程主机别名（action=run 或 wait_reachable 时必填，action=test 时可选）。"},
         "command": {"type": "string", "description": "action=run 时必填：要在远端主机执行的命令。"},
-        "timeout": {"type": "integer", "minimum": 2, "maximum": 600, "description": "等待命令结束的秒数，默认 30 秒，最多 600 秒。"},
+        "timeout": {"type": "integer", "minimum": 2, "maximum": 240, "description": "等待命令结束或等待可达的秒数，run 默认 30 秒、wait_reachable 默认 180 秒，最多 240 秒。"},
+        "interval": {"type": "integer", "minimum": 2, "maximum": 30, "description": "action=wait_reachable 时的探测间隔秒数，默认 5 秒。"},
     },
     "required": ["action"],
 }
@@ -297,10 +303,16 @@ _SERVER_TOOL_RULES: dict[str, dict[str, Any]] = {
         }],
     },
     "remote_ssh": {
-        "allOf": [{
-            "if": {"properties": {"action": {"const": "run"}}},
-            "then": {"required": ["host", "command"]},
-        }],
+        "allOf": [
+            {
+                "if": {"properties": {"action": {"const": "run"}}},
+                "then": {"required": ["host", "command"]},
+            },
+            {
+                "if": {"properties": {"action": {"const": "wait_reachable"}}},
+                "then": {"required": ["host"]},
+            },
+        ],
     },
 }
 
@@ -427,7 +439,8 @@ class GeminiMateService:
             return f"仅在 old_string 唯一匹配时替换文件片段（{scope}），修改前保存原始底片。"
         if tool_name == "bash":
             long_contract = (
-                "长耗时任务请直接传大 timeout（最高 7200 秒）或单条 while 循环等待到底，勿拆成多次短 sleep 轮询；"
+                "单次同步最长 240 秒；超过 4 分钟的长任务或等待开机请传 background=true 后台运行"
+                "（用 extension_hub 调 tool:job_status / tool:job_output 查询，远程等开机可用 remote_ssh(action='wait_reachable')），勿拆成多次短 sleep 轮询；"
                 "未遇真实报错前请在同一轮连续执行直至完成，勿中途停下反问是否继续。"
             )
             ssh_hint = ""
@@ -477,20 +490,21 @@ class GeminiMateService:
             "连跑与省步契约（客户端单轮上限约 100 步）："
             "1) 未遇真实报错、安全拦截或需用户拍板的歧义时，请在同一轮内连续推进直至任务完成，严禁每做完子步骤就停下反问「是否继续」；"
             "2) 读多处片段优先用 extension_hub 调用 tool:read_batch（单次最多 12 段）或 tool:search_text / tool:code_outline / tool:read_symbol，"
-            "多条检查尽量合并命令，长耗时任务直接传足 timeout 一次守候到底，避免短 sleep 轮询耗尽步数。"
+            "多条检查尽量合并命令，超过 4 分钟的长耗时任务请改用 bash(background=true) 配合 tool:job_status / tool:job_output，避免短 sleep 轮询耗尽步数。"
         )
 
     def _remote_ssh_tool_definition(self, config: dict[str, Any]) -> dict[str, Any] | None:
         enabled_hosts = self._enabled_remote_hosts()
         if not enabled_hosts:
             return None
-        base_desc = "直接在已授权远程主机执行命令、探测连通性或列出可用主机（由本机安全代理私钥与跳板，不受本地 bash 沙盒断网或私钥隐藏限制）。"
+        base_desc = "直接在已授权远程主机执行命令、探测连通性、等待重启恢复或列出可用主机（主地址连不上且配了备用地址时自动切换；由本机安全代理私钥与跳板）。"
         if self._catalog_mode(config) == "compact":
             lines = ["已启用远程主机（直接传 host 别名即可调用）："]
             for host in enabled_hosts:
                 mode_lbl = "只读查看" if host.get("access", "readonly") == "readonly" else "允许执行修改"
+                fb = f"，备用 {host['fallback_host']}" if host.get("fallback_host") else ""
                 note = f"，{host['note']}" if host.get("note") else ""
-                lines.append(f"- {host['alias']}（{host['target']}，{mode_lbl}{note}）")
+                lines.append(f"- {host['alias']}（{host['target']}{fb}，{mode_lbl}{note}）")
             base_desc = f"{base_desc}\n\n" + "\n".join(lines)
         all_ro = all(host.get("access", "readonly") == "readonly" for host in enabled_hosts)
         annotations = _ro_annotations("远程主机 SSH 执行") if all_ro else _rw_annotations("远程主机 SSH 执行", destructive=False)
@@ -616,6 +630,7 @@ class GeminiMateService:
                 {
                     "alias": item["alias"],
                     "target": item["target"],
+                    "fallback_host": item.get("fallback_host", ""),
                     "port": item.get("port", 22),
                     "access": item.get("access", "readonly"),
                     "auth_type": item.get("auth_type", "key"),
@@ -636,6 +651,19 @@ class GeminiMateService:
             all_hosts = [h for h in self.remote.test_all_hosts() if h.get("enabled", True)]
             self.ledger.record({"tool": "remote_ssh", "target": "test:all"})
             return {"hosts": all_hosts, "count": len(all_hosts)}
+        if action == "wait_reachable":
+            host = str(arguments.get("host") or "").strip()
+            if not host:
+                raise ValueError("action=wait_reachable 必须指定远程主机别名 host")
+            timeout = int(arguments.get("timeout") or 180)
+            interval = int(arguments.get("interval") or 5)
+            result = self.remote.wait_reachable(host, timeout=timeout, interval=interval)
+            self.ledger.record({
+                "tool": "remote_ssh",
+                "target": f"wait_reachable:{host}",
+                "duration_ms": result.get("elapsed_ms"),
+            })
+            return result
         if action == "run":
             host = str(arguments.get("host") or "").strip()
             command = str(arguments.get("command") or "")
@@ -650,7 +678,7 @@ class GeminiMateService:
                 "duration_ms": result.get("duration_ms"),
             })
             return result
-        raise ValueError("remote_ssh 的 action 仅支持 list、run 或 test")
+        raise ValueError("remote_ssh 的 action 仅支持 list、run、test 或 wait_reachable")
 
     def _validate_tool_arguments(self, tool_name: str, arguments: dict[str, Any]) -> None:
         schema = STATIC_TOOL_SCHEMAS.get(tool_name)
@@ -735,7 +763,8 @@ class GeminiMateService:
             if exit_code == 0 and dur >= 2000 and re.search(r"\bsleep\s+\d+", cmd_text):
                 return (
                     f"【防断连跑提醒 · 本轮第 {step_n}/~100 步】检测到短 sleep 轮询："
-                    "若长任务尚未结束，请改用单条带大 timeout 的 while 循环一次守候到底，勿拆成多次轮询耗尽步数，也勿中途停下反问「是否继续」。"
+                    "若长任务尚未结束，超过 4 分钟请改用 bash(background=true) 配合 tool:job_status / tool:job_output"
+                    "（或 remote_ssh(action='wait_reachable') 等远程开机），勿拆成多次短轮询耗尽步数，也勿中途停下反问「是否继续」。"
                 )
             if exit_code == 0 and dur >= 3000:
                 return (

@@ -417,6 +417,53 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "id": "tool:job_status",
+        "name": "job_status",
+        "category": "memory_sys",
+        "description": "查询 bash(background=true) 启动的后台任务状态（不传 job_id 时返回全部任务列表）",
+        "description_en": "Check status of background bash jobs started with bash(background=true)",
+        "read_only": True,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "可选：指定后台任务 ID；省略则列出所有后台任务。"},
+            },
+        },
+    },
+    {
+        "id": "tool:job_output",
+        "name": "job_output",
+        "category": "memory_sys",
+        "description": "查看后台 bash 任务的标准输出日志（默认返回最后 80 行，也可用 offset/limit 切片）",
+        "description_en": "Read output logs of a background bash job (tail lines or offset/limit slice)",
+        "read_only": True,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "必填：后台任务 ID。"},
+                "tail_lines": {"type": "integer", "minimum": 1, "maximum": 300, "description": "返回末尾行数，默认 80。"},
+                "offset": {"type": "integer", "minimum": 1, "description": "可选：从第几行开始读取。"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 300, "description": "可选：配合 offset 读取的行数上限。"},
+            },
+            "required": ["job_id"],
+        },
+    },
+    {
+        "id": "tool:job_kill",
+        "name": "job_kill",
+        "category": "memory_sys",
+        "description": "终止正在运行的后台 bash 任务进程树",
+        "description_en": "Terminate a running background bash job process tree",
+        "read_only": False,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "必填：要终止的后台任务 ID。"},
+            },
+            "required": ["job_id"],
+        },
+    },
 ]
 
 
@@ -490,6 +537,9 @@ class BuiltinExtensions:
             "tool:git_ops": self._git_ops,
             "tool:project_memory": self._project_memory,
             "tool:sys_info": self._sys_info,
+            "tool:job_status": self._job_status,
+            "tool:job_output": self._job_output,
+            "tool:job_kill": self._job_kill,
         }
         fn = handlers.get(tool_id)
         if fn is None:
@@ -1136,3 +1186,19 @@ class BuiltinExtensions:
             "mounts": [{"alias": m["alias"], "read_only": m.get("read_only", True)} for m in self.workspace.list_mounts()],
             "toolchains": tools_avail,
         }
+
+    def _job_status(self, args: dict[str, Any]) -> dict[str, Any]:
+        job_id = str(args.get("job_id") or "").strip() or None
+        return self.tools.job_status(job_id=job_id)
+
+    def _job_output(self, args: dict[str, Any]) -> dict[str, Any]:
+        job_id = str(args.get("job_id") or "").strip()
+        tail_lines = int(args.get("tail_lines") or 80)
+        offset = int(args["offset"]) if args.get("offset") is not None else None
+        limit = int(args["limit"]) if args.get("limit") is not None else None
+        return self.tools.job_output(job_id=job_id, tail_lines=tail_lines, offset=offset, limit=limit)
+
+    def _job_kill(self, args: dict[str, Any]) -> dict[str, Any]:
+        job_id = str(args.get("job_id") or "").strip()
+        self.guard.authorize("extension_write", f"job_kill:{job_id}", risky=True)
+        return self.tools.job_kill(job_id=job_id)

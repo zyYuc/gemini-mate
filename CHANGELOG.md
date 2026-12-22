@@ -5,6 +5,18 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added & Improved / 新增与改进
+- **Background Jobs & Responsive MCP**: Added background `bash` jobs with status, output, and termination controls; capped synchronous local and SSH calls at `240s`; kept `stdio` requests responsive during slow tools and stopped subprocesses when HTTP clients disconnect.
+  新增后台 `bash` 任务的状态查询、输出读取与终止能力；将本机命令和 SSH 同步等待上限收紧至 `240` 秒；慢工具执行期间仍可响应 `stdio` 请求，并在 HTTP 客户端断开时中止对应子进程。
+- **SSH Failover & Reachability**: Added optional fallback hosts and `wait_reachable`; retry commands only after clear SSH connection failures to avoid repeating timed-out or ambiguous operations; preserve both head and tail when folding long output.
+  新增 SSH 备用地址与 `wait_reachable` 等待能力；仅在明确的 SSH 连接故障时切换，避免因超时或结果不明而重复执行命令；长输出折叠时保留开头与结尾。
+- **Validation**: All 81 unit tests, temporary macOS app packaging checks, and privacy scans pass.
+  81 项单元测试、临时 macOS 应用打包校验与隐私扫描全部通过。
+
+---
+
 ## [v1.1.0] - 2026-12-16
 
 ### Added & Improved / 新增与重构

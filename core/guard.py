@@ -47,7 +47,14 @@ class Guard:
         self._active_processes: set[Any] = set()
         self._running_count = 0
         self._lock = threading.RLock()
+        self._req_cancel = threading.local()
         self._halted = bool(load_config().get("halted"))
+
+    def set_request_cancel_event(self, event: threading.Event | None) -> None:
+        self._req_cancel.event = event
+
+    def get_request_cancel_event(self) -> threading.Event | None:
+        return getattr(self._req_cancel, "event", None)
 
     @staticmethod
     def _session_key(tool: str, target: str) -> str:
@@ -173,6 +180,7 @@ class Guard:
             self.interrupt_running()
         state = self.state()
         self.events.publish({"type": "control", "state": state})
+        self.events.publish({"type": "tools_changed"})
         return state
 
     def push_steer(self, message: str, halt: bool = False) -> dict[str, Any]:

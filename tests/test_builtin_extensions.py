@@ -119,6 +119,7 @@ class BuiltinExtensionsTests(unittest.TestCase):
             "tool:list_files", "tool:code_outline", "tool:read_symbol",
             "tool:read_batch", "tool:read_folded_log", "tool:read_doc",
             "tool:git_ops", "tool:project_memory", "tool:sys_info",
+            "tool:job_status", "tool:job_output", "tool:job_kill",
         }
         self.assertEqual(ids, expected)
 
@@ -334,7 +335,7 @@ class BuiltinExtensionsTests(unittest.TestCase):
         from core.http_console import create_console_server
 
         all_specs = self.service.builtins.all_specs()
-        self.assertEqual(len(all_specs), 12)
+        self.assertEqual(len(all_specs), 15)
         for spec in all_specs:
             self.assertIn(spec["category"], BUILTIN_CATEGORIES)
             self.assertTrue(spec.get("description_en"))
@@ -367,7 +368,7 @@ class BuiltinExtensionsTests(unittest.TestCase):
 
         with opener.open(f"http://127.0.0.1:{cport}/api/extensions", timeout=3) as resp:
             ext_data = json.loads(resp.read().decode("utf-8"))
-        self.assertEqual(len(ext_data["builtins"]), 12)
+        self.assertEqual(len(ext_data["builtins"]), 15)
         view_entry = next(item for item in ext_data["builtins"] if item["id"] == "tool:view_image")
         self.assertFalse(view_entry["enabled"])
 

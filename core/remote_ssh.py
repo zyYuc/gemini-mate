@@ -112,6 +112,8 @@ class RemoteSshManager:
         return {
             "alias": spec["alias"],
             "host": host,
+            "fallback_host": spec.get("fallback_host", ""),
+            "fallback_port": int(spec.get("fallback_port") or 0),
             "username": username,
             "port": int(spec.get("port") or 22),
             "access": spec.get("access", "readonly"),
@@ -170,9 +172,32 @@ class RemoteSshManager:
             raise RemoteSshError("代理命令包含不允许的控制字符")
 
         note = " ".join(str(raw.get("note") or "").splitlines()).strip()[:160]
+
+        fallback_host = str(raw.get("fallback_host") or "").strip()
+        if fallback_host:
+            if fallback_host.startswith("-"):
+                raise RemoteSshError("备用主机地址不能以短横线开头")
+            if "@" in fallback_host:
+                if not TARGET_RE.match(fallback_host):
+                    raise RemoteSshError("备用主机地址格式不合法")
+            elif not HOST_RE.match(fallback_host):
+                raise RemoteSshError("备用主机地址格式不合法")
+
+        raw_fb_port = raw.get("fallback_port")
+        fallback_port = 0
+        if raw_fb_port not in (None, "", 0, "0"):
+            try:
+                fallback_port = int(raw_fb_port)
+            except (TypeError, ValueError) as error:
+                raise RemoteSshError("备用 SSH 端口必须是 1 到 65535 的整数") from error
+            if not 1 <= fallback_port <= 65535:
+                raise RemoteSshError("备用 SSH 端口必须在 1 到 65535 之间")
+
         return {
             "alias": raw_alias,
             "target": target,
+            "fallback_host": fallback_host,
+            "fallback_port": fallback_port,
             "port": port,
             "auth_type": auth_type,
             "key_path": key_path,
@@ -396,6 +421,44 @@ class RemoteSshManager:
         argv.extend([str(spec["target"]), remote_command])
         return argv
 
+    @staticmethod
+    def _fallback_spec(spec: dict[str, Any]) -> dict[str, Any] | None:
+        fb = str(spec.get("fallback_host") or "").strip()
+        if not fb:
+            return None
+        if "@" in fb:
+            fb_target = fb
+        else:
+            user, _, _ = str(spec.get("target") or "").partition("@")
+            fb_target = f"{user}@{fb}" if user else fb
+        fb_port = int(spec.get("fallback_port") or 0) or int(spec.get("port") or 22)
+        if fb_target == spec.get("target") and fb_port == int(spec.get("port") or 22):
+            return None
+        return {**spec, "target": fb_target, "port": fb_port}
+
+    @staticmethod
+    def _is_connection_failure(completed: subprocess.CompletedProcess[str]) -> bool:
+        if completed.returncode != 255:
+            return False
+        err_low = (completed.stderr or "").lower()
+        conn_markers = (
+            "timed out", "connection refused", "no route to host", "could not resolve",
+            "network is unreachable", "connection reset", "broken pipe",
+            "kex_exchange_identification", "connection closed by",
+        )
+        return any(marker in err_low for marker in conn_markers)
+
+    @staticmethod
+    def _truncate_head_tail(text: str, head_chars: int, tail_chars: int) -> tuple[str, int, int]:
+        if len(text) <= head_chars + tail_chars:
+            return text, 0, 0
+        tail_start = len(text) - tail_chars if tail_chars > 0 else len(text)
+        omitted_slice = text[head_chars:tail_start]
+        omitted_chars = len(omitted_slice)
+        omitted_bytes = len(omitted_slice.encode("utf-8", errors="replace"))
+        tail_part = text[-tail_chars:] if tail_chars > 0 else ""
+        return f"{text[:head_chars]}\n... [中间省略 {omitted_chars} 字符] ...\n{tail_part}", omitted_chars, omitted_bytes
+
     def _execute_ssh_popen(
         self,
         argv: list[str],
@@ -415,16 +478,54 @@ class RemoteSshManager:
             **popen_group_kwargs(),
         )
         self.guard.register_process(process)
+        out_chunks: list[str] = []
+        err_chunks: list[str] = []
+
+        def _drain(stream: Any, bucket: list[str]) -> None:
+            if stream is None:
+                return
+            for part in iter(lambda: stream.read(4096), ""):
+                bucket.append(part)
+
+        t_out = threading.Thread(target=_drain, args=(process.stdout, out_chunks), daemon=True)
+        t_err = threading.Thread(target=_drain, args=(process.stderr, err_chunks), daemon=True)
+        t_out.start()
+        t_err.start()
+        cancel_event = self.guard.get_request_cancel_event()
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        cancelled = False
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
-            return subprocess.CompletedProcess(argv, int(process.returncode or 0), stdout or "", stderr or "")
-        except subprocess.TimeoutExpired:
-            terminate_process_tree(process, force=True)
-            stdout, stderr = process.communicate()
-            msg = f"远程命令超过 {timeout} 秒，已结束等待。"
-            combined_err = f"{(stderr or '').rstrip()}\n{msg}".lstrip() if stderr else msg
-            return subprocess.CompletedProcess(argv, 124, stdout or "", combined_err)
+            while process.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    terminate_process_tree(process, force=True)
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    terminate_process_tree(process, force=True)
+                    break
+                time.sleep(0.1)
+            t_out.join(timeout=1.5)
+            t_err.join(timeout=1.5)
+            stdout = "".join(out_chunks)
+            stderr = "".join(err_chunks)
+            if cancelled:
+                msg = "客户端已断开连接，远程命令已中止。"
+                combined_err = f"{stderr.rstrip()}\n{msg}".lstrip() if stderr else msg
+                return subprocess.CompletedProcess(argv, 130, stdout, combined_err)
+            if timed_out:
+                msg = f"远程命令超过 {timeout} 秒，已结束等待。"
+                combined_err = f"{stderr.rstrip()}\n{msg}".lstrip() if stderr else msg
+                return subprocess.CompletedProcess(argv, 124, stdout, combined_err)
+            return subprocess.CompletedProcess(argv, int(process.returncode or 0), stdout, stderr)
         finally:
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
             self.guard.unregister_process(process)
 
     def _run_ssh_process(
@@ -472,30 +573,42 @@ class RemoteSshManager:
             self.guard.authorize("remote_read", f"{alias}: {command}", risky=False)
         else:
             self.guard.authorize("remote_write", f"{alias}: {command}", risky=True)
-        timeout = max(2, min(int(timeout), 600))
+        timeout = max(2, min(int(timeout), 240))
         started = time.monotonic()
         completed = self._run_ssh_process(spec, command, timeout=timeout, connect_timeout=8)
+        used_target = str(spec["target"])
+        used_fallback = False
+        primary_error = ""
+        cancel_event = self.guard.get_request_cancel_event()
+        if not (cancel_event is not None and cancel_event.is_set()) and self._is_connection_failure(completed):
+            fb_spec = self._fallback_spec(spec)
+            if fb_spec is not None:
+                primary_error = (completed.stderr or "").strip()[:240]
+                rem_budget = max(8, min(timeout, int(timeout - (time.monotonic() - started)) + 8))
+                completed = self._run_ssh_process(fb_spec, command, timeout=rem_budget, connect_timeout=8)
+                used_target = str(fb_spec["target"])
+                used_fallback = True
         duration_ms = max(0, int((time.monotonic() - started) * 1000))
-        stdout_limit = 12000
-        stderr_limit = 4000
         raw_stdout = completed.stdout or ""
         raw_stderr = completed.stderr or ""
-        stdout_omitted = max(0, len(raw_stdout) - stdout_limit)
-        stderr_omitted = max(0, len(raw_stderr) - stderr_limit)
+        out_text, stdout_omitted, stdout_omitted_bytes = self._truncate_head_tail(raw_stdout, 2000, 10000)
+        err_text, stderr_omitted, stderr_omitted_bytes = self._truncate_head_tail(raw_stderr, 1000, 3000)
         omitted_chars = stdout_omitted + stderr_omitted
+        omitted_bytes = stdout_omitted_bytes + stderr_omitted_bytes
         truncated = omitted_chars > 0
         payload: dict[str, Any] = {
             "alias": alias,
+            "used_target": used_target,
+            "used_fallback": used_fallback,
             "exit_code": completed.returncode,
-            "stdout": raw_stdout[:stdout_limit],
-            "stderr": raw_stderr[:stderr_limit],
+            "stdout": out_text,
+            "stderr": err_text,
             "duration_ms": duration_ms,
             "truncated": truncated,
         }
+        if primary_error:
+            payload["primary_error"] = primary_error
         if truncated:
-            omitted_bytes = len(raw_stdout[stdout_limit:].encode("utf-8", errors="replace")) + len(
-                raw_stderr[stderr_limit:].encode("utf-8", errors="replace")
-            )
             log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
             log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             full_log_path = log_dir / f"ssh-{int(time.time())}-{os.getpid()}-{os.urandom(4).hex()}.log"
@@ -506,7 +619,7 @@ class RemoteSshManager:
             payload["omitted_bytes"] = omitted_bytes
             payload["full_log"] = str(full_log_path)
             payload["truncation_hint"] = (
-                f"输出超过上限已截断（省略 {omitted_chars} 字符 / {omitted_bytes} 字节），"
+                f"输出超过上限已折叠中间部分（保留开头与结尾，共省略 {omitted_chars} 字符），"
                 f"完整输出已保存为 {full_log_path.name}（可用 extension_hub 调用 tool:read_folded_log 按关键词或行号切片读取）。"
             )
         return payload
@@ -516,8 +629,18 @@ class RemoteSshManager:
         if not spec:
             raise RemoteSshError(f"找不到远程主机：{alias}")
         started = time.monotonic()
+        used_target = str(spec["target"])
+        used_fallback = False
         try:
             completed = self._run_ssh_process(spec, "uname -sm && hostname", timeout=8, connect_timeout=5)
+            if completed.returncode != 0 and self._is_connection_failure(completed):
+                fb_spec = self._fallback_spec(spec)
+                if fb_spec is not None:
+                    fb_completed = self._run_ssh_process(fb_spec, "uname -sm && hostname", timeout=8, connect_timeout=5)
+                    if fb_completed.returncode == 0:
+                        completed = fb_completed
+                        used_target = str(fb_spec["target"])
+                        used_fallback = True
             elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
             ok = completed.returncode == 0
             raw_out = (completed.stdout or completed.stderr or "").strip()
@@ -540,9 +663,94 @@ class RemoteSshManager:
             "alias": alias,
             "ok": ok,
             "status": "online" if ok else "offline",
+            "used_target": used_target,
+            "used_fallback": used_fallback,
             "latency_ms": elapsed_ms,
             "output": summary,
             "error": "" if ok else summary,
+        }
+
+    def wait_reachable(self, alias: str, timeout: int = 180, interval: int = 5) -> dict[str, Any]:
+        spec = self.get_host(alias)
+        if not spec or not spec.get("enabled", True):
+            raise RemoteSshError(f"远程主机 {alias} 不存在或未启用")
+        self.guard.authorize("remote_read", f"wait_reachable:{alias}", risky=False)
+        timeout = max(5, min(int(timeout), 240))
+        interval = max(2, min(int(interval), 30))
+        fb_spec = self._fallback_spec(spec)
+        started = time.monotonic()
+        deadline = started + timeout
+        attempts = 0
+        last_error = ""
+        cancel_event = self.guard.get_request_cancel_event()
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                return {
+                    "alias": alias,
+                    "reachable": False,
+                    "cancelled": True,
+                    "attempts": attempts,
+                    "elapsed_ms": max(1, int((time.monotonic() - started) * 1000)),
+                    "last_error": "客户端已断开连接，探测中止",
+                }
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and attempts > 0:
+                break
+            attempts += 1
+            probe_timeout = max(3, min(8, int(max(3.0, remaining))))
+            candidates = [(spec, False)]
+            if fb_spec is not None:
+                candidates.append((fb_spec, True))
+            for cand_spec, is_fb in candidates:
+                try:
+                    completed = self._run_ssh_process(
+                        cand_spec,
+                        "uname -sm && hostname",
+                        timeout=probe_timeout,
+                        connect_timeout=min(5, probe_timeout),
+                    )
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    last_error = str(error)[:220]
+                    continue
+                if completed.returncode == 0:
+                    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+                    raw_out = (completed.stdout or "").strip()
+                    summary = " · ".join(line.strip() for line in raw_out.splitlines() if line.strip())[:220]
+                    with self._lock:
+                        self._status_cache[alias] = {
+                            "status": "online",
+                            "ok": True,
+                            "latency_ms": elapsed_ms,
+                            "summary": summary,
+                            "checked_at": time.time(),
+                        }
+                    return {
+                        "alias": alias,
+                        "reachable": True,
+                        "used_target": str(cand_spec["target"]),
+                        "used_fallback": is_fb,
+                        "attempts": attempts,
+                        "elapsed_ms": elapsed_ms,
+                        "summary": summary,
+                    }
+                last_error = (completed.stderr or completed.stdout or f"exit {completed.returncode}").strip()[:220]
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            sleep_for = min(float(interval), remaining)
+            if cancel_event is not None:
+                if cancel_event.wait(sleep_for):
+                    continue
+            else:
+                time.sleep(sleep_for)
+        return {
+            "alias": alias,
+            "reachable": False,
+            "attempts": attempts,
+            "elapsed_ms": max(1, int((time.monotonic() - started) * 1000)),
+            "last_error": last_error or "等待超时，主机仍不可达",
         }
 
     def test_all_hosts(self) -> list[dict[str, Any]]:

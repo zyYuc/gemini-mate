@@ -273,7 +273,8 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
 
             long_out = self.service.call_tool("extension_hub", {"action": "call", "name": "lab", "arguments": {"command": "ls"}})
             self.assertTrue(long_out["truncated"])
-            self.assertEqual(len(long_out["stdout"]), 12000)
+            self.assertIn("中间省略", long_out["stdout"])
+            self.assertIn("TAIL_MARKER_99", long_out["stdout"])
             self.assertGreater(long_out["omitted_chars"], 500)
             self.assertGreaterEqual(long_out["omitted_bytes"], long_out["omitted_chars"])
             self.assertIn("read_folded_log", long_out["truncation_hint"])
@@ -914,6 +915,119 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             self.assertFalse(worker.is_alive())
             self.assertEqual(len(result_box), 1)
             self.assertNotEqual(result_box[0]["exit_code"], 0)
+
+    def test_remote_ssh_head_tail_truncation_keeps_tail_errors(self):
+        self.service.remote.upsert_host({"alias": "log_box", "target": "ops@192.0.2.10", "access": "readonly"})
+        mock_ssh = self.base / "mock_tail_ssh.py"
+        mock_ssh.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "print('HEAD_LINE_' + ('A' * 3000))\n"
+            "print('MID_LINE_' + ('B' * 14000))\n"
+            "print('CRITICAL_TAIL_ERROR_XYZ')\n"
+            "sys.stderr.write('ERR_HEAD_' + ('X' * 1200) + '\\nERR_MID_' + ('Y' * 4000) + '\\nERR_TAIL_BOOM\\n')\n",
+            encoding="utf-8",
+        )
+        mock_ssh.chmod(0o755)
+        self.service.guard.set_control(mode="bypass")
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(mock_ssh)}):
+            res = self.service.call_tool("remote_ssh", {"action": "run", "host": "log_box", "command": "journalctl -n 200"})
+        self.assertTrue(res["truncated"])
+        self.assertTrue(res["stdout"].startswith("HEAD_LINE_"))
+        self.assertIn("CRITICAL_TAIL_ERROR_XYZ", res["stdout"])
+        self.assertNotIn("MID_LINE_" + ("B" * 50), res["stdout"])
+        self.assertTrue(res["stderr"].startswith("ERR_HEAD_"))
+        self.assertIn("ERR_TAIL_BOOM", res["stderr"])
+        self.assertTrue(Path(res["full_log"]).is_file())
+
+    def test_remote_ssh_fallback_host_and_wait_reachable(self):
+        self.service.remote.upsert_host({
+            "alias": "test_box",
+            "target": "testuser@198.51.100.10",
+            "fallback_host": "192.0.2.11",
+            "access": "readwrite",
+        })
+        listed = self.service.call_tool("remote_ssh", {"action": "list"})
+        self.assertEqual(listed["hosts"][0]["fallback_host"], "192.0.2.11")
+
+        state_file = self.base / "probe_attempts.txt"
+        state_file.write_text("0", encoding="utf-8")
+        mock_ssh = self.base / "mock_fb_ssh.py"
+        mock_ssh.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys, pathlib\n"
+            "target = sys.argv[-2]\n"
+            "cmd = sys.argv[-1]\n"
+            f"sf = pathlib.Path({str(state_file)!r})\n"
+            "n = int(sf.read_text())\n"
+            "if cmd.startswith('wait_mode:'):\n"
+            "    sf.write_text(str(n + 1))\n"
+            "    if n < 2:\n"
+            "        sys.stderr.write('ssh: connect to host timed out\\n')\n"
+            "        sys.exit(255)\n"
+            "    print('Linux aimax')\n"
+            "    sys.exit(0)\n"
+            "if '198.51.100.10' in target:\n"
+            "    sys.stderr.write('ssh: connect to host 198.51.100.10 port 22: Operation timed out\\n')\n"
+            "    sys.exit(255)\n"
+            "print('FALLBACK_OK:' + target + ':' + cmd)\n",
+            encoding="utf-8",
+        )
+        mock_ssh.chmod(0o755)
+        self.service.guard.set_control(mode="bypass")
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(mock_ssh)}):
+            ran = self.service.call_tool("remote_ssh", {"action": "run", "host": "test_box", "command": "uptime"})
+            self.assertEqual(ran["exit_code"], 0)
+            self.assertTrue(ran["used_fallback"])
+            self.assertEqual(ran["used_target"], "testuser@192.0.2.11")
+            self.assertIn("FALLBACK_OK:testuser@192.0.2.11:uptime", ran["stdout"])
+
+            tested = self.service.call_tool("remote_ssh", {"action": "test", "host": "test_box"})
+            self.assertTrue(tested["ok"])
+            self.assertTrue(tested["used_fallback"])
+            self.assertEqual(tested["used_target"], "testuser@192.0.2.11")
+
+            from subprocess import CompletedProcess
+
+            for code, stderr in ((124, "远程命令超过 30 秒，已结束等待。"), (255, "")):
+                with self.subTest(return_code=code, stderr=stderr), patch.object(
+                    self.service.remote,
+                    "_run_ssh_process",
+                    return_value=CompletedProcess([], code, "", stderr),
+                ) as run_ssh:
+                    failed = self.service.call_tool("remote_ssh", {"action": "run", "host": "test_box", "command": "uptime"})
+                    self.assertFalse(failed["used_fallback"])
+                    self.assertEqual(run_ssh.call_count, 1)
+
+            # 测试 wait_reachable 先失败后恢复可达
+            self.service.remote.upsert_host({"alias": "boot_box", "target": "testuser@203.0.113.2", "access": "readonly"})
+            boot_ssh = self.base / "mock_boot_ssh.py"
+            boot_ssh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, pathlib\n"
+                f"sf = pathlib.Path({str(state_file)!r})\n"
+                "n = int(sf.read_text())\n"
+                "sf.write_text(str(n + 1))\n"
+                "if n < 2:\n"
+                "    sys.stderr.write('Connection refused\\n')\n"
+                "    sys.exit(255)\n"
+                "print('Linux x86_64\\nboot_box')\n",
+                encoding="utf-8",
+            )
+            boot_ssh.chmod(0o755)
+            with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(boot_ssh)}):
+                waited = self.service.call_tool("remote_ssh", {"action": "wait_reachable", "host": "boot_box", "timeout": 10, "interval": 2})
+            self.assertTrue(waited["reachable"])
+            self.assertGreaterEqual(waited["attempts"], 2)
+
+            # 测试 wait_reachable 始终不可达时干净返回 reachable=False
+            dead_ssh = self.base / "mock_dead_ssh.py"
+            dead_ssh.write_text("#!/usr/bin/env python3\nimport sys\nsys.stderr.write('No route to host\\n')\nsys.exit(255)\n", encoding="utf-8")
+            dead_ssh.chmod(0o755)
+            with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(dead_ssh)}):
+                timed_out = self.service.call_tool("remote_ssh", {"action": "wait_reachable", "host": "boot_box", "timeout": 5, "interval": 2})
+            self.assertFalse(timed_out["reachable"])
+            self.assertIn("No route to host", timed_out["last_error"])
 
 
 if __name__ == "__main__":

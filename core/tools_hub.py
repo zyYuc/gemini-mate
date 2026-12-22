@@ -47,7 +47,7 @@ class ExtensionHub:
                     "type": "object",
                     "properties": {
                         "command": {"type": "string", "description": "远程主机上执行的命令，受主机只读或读写策略控制。"},
-                        "timeout": {"type": "integer", "description": "等待远程命令结束的秒数，默认 20 秒，最多 600 秒。"},
+                        "timeout": {"type": "integer", "description": "等待远程命令结束的秒数，默认 20 秒，最多 240 秒。"},
                     },
                     "required": ["command"],
                 },

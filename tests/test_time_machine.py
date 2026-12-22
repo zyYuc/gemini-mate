@@ -81,6 +81,20 @@ class TimeMachineTests(unittest.TestCase):
         self.service.time_machine.restore(checkpoint["id"])
         self.assertEqual(target.read_text(encoding="utf-8"), "manual-checkpoint-content")
 
+    def test_workflow_guide_prefers_status_md_when_configured(self):
+        (self.workspace_path / "AGENTS.md").write_text("# 规则\n收工同步更新 `tasks/STATUS.md`。\n", encoding="utf-8")
+        hint = self.service.workflow.after_change()
+        self.assertIsNotNone(hint)
+        self.assertIn("tasks/STATUS.md", hint)
+        self.assertNotIn("tasks/summary.md", hint)
+
+        # 清空状态并移除 AGENTS.md，未约定 STATUS.md 时保持兼容 summary.md
+        (self.workspace_path / "AGENTS.md").unlink()
+        self.service.workflow._first_change_seen.clear()
+        compat_hint = self.service.workflow.after_change()
+        self.assertIsNotNone(compat_hint)
+        self.assertIn("tasks/summary.md", compat_hint)
+
 
 if __name__ == "__main__":
     unittest.main()

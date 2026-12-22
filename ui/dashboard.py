@@ -2251,12 +2251,13 @@ function openSshModal(editData){
   let authType = isEdit ? (editData.auth_type || "key") : "key";
   let showPwd = false;
   let showPp = false;
-  let advOpen = isEdit && !!(editData.proxy_command || (editData.access && editData.access !== "readonly"));
+  let advOpen = isEdit && !!(editData.proxy_command || editData.fallback_host || (editData.access && editData.access !== "readonly"));
   let cfgOpen = false;
   let cfgCandidates = null;
   const draft = {
     alias: isEdit ? editData.alias : "",
     host: isEdit ? (editData.host || "") : "",
+    fallbackHost: isEdit ? (editData.fallback_host || "") : "",
     port: isEdit ? String(editData.port || 22) : "22",
     username: isEdit ? (editData.username || "") : "",
     password: (isEdit && editData.has_password) ? "__KEEP__" : "",
@@ -2281,6 +2282,7 @@ function openSshModal(editData){
       draft.passphrase = (!typedPp && isEdit && editData.has_passphrase) ? "__KEEP__" : typedPp;
     }
     if(b.querySelector("#sshMAlias")) draft.alias = b.querySelector("#sshMAlias").value;
+    if(b.querySelector("#sshMFallback")) draft.fallbackHost = b.querySelector("#sshMFallback").value;
     if(b.querySelector("#sshMAccess")) draft.access = b.querySelector("#sshMAccess").value;
     if(b.querySelector("#sshMProxy")) draft.proxyCmd = b.querySelector("#sshMProxy").value;
   };
@@ -2313,6 +2315,7 @@ function openSshModal(editData){
     const advBodyHtml = advOpen
       ? `<div class="form-stack" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--glass-input);border:1px solid var(--divider)">` +
         `<div><label class="field-lbl">${esc(t("remote_alias_lbl"))}</label><input class="input" id="sshMAlias" value="${esc(draft.alias)}" ${isEdit?"readonly":""} placeholder="${esc(t("remote_alias_ph"))}"></div>` +
+        `<div><label class="field-lbl">${esc(t("remote_fallback_lbl"))}</label><input class="input mono" id="sshMFallback" value="${esc(draft.fallbackHost)}" placeholder="${esc(t("remote_fallback_ph"))}"></div>` +
         `<div><label class="field-lbl">${esc(t("remote_access_lbl"))}</label><select class="input" id="sshMAccess"><option value="readonly" ${draft.access==="readonly"?"selected":""}>${esc(t("remote_ro"))}</option><option value="readwrite" ${draft.access==="readwrite"?"selected":""}>${esc(t("remote_rw"))}</option></select></div>` +
         `<div><label class="field-lbl">${esc(t("remote_proxy_lbl"))}</label><input class="input mono" id="sshMProxy" value="${esc(draft.proxyCmd)}" placeholder="${esc(t("remote_proxy_ph"))}"></div>` +
         `</div>`
@@ -2347,6 +2350,7 @@ function openSshModal(editData){
       const payload = {
         alias: (draft.alias || "").trim(),
         host: (draft.host || "").trim(),
+        fallback_host: (draft.fallbackHost || "").trim(),
         username: (draft.username || "").trim(),
         port: Number(draft.port || 22),
         auth_type: authType,
