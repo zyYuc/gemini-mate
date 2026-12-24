@@ -241,7 +241,7 @@ body.native-mac .topbar button,body.native-mac .topbar select{-webkit-app-region
 }
 .composer-row{display:flex;gap:8px;align-items:center}
 .tpl-row{display:flex;gap:6px;flex-wrap:wrap}
-.swatch-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.swatch-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
 .swatch{
   border:1px solid var(--border-glass);border-radius:12px;padding:10px;cursor:pointer;
   text-align:left;background:var(--glass-elevated);box-shadow:var(--highlight-inset);
@@ -476,6 +476,254 @@ body.native-mac .topbar button,body.native-mac .topbar select{-webkit-app-region
 .cat-group-head:hover{background:var(--bg-hover)}
 .row.is-off{opacity:.62}
 
+/* 多 Agent 实时群聊（清爽浅色气泡 + 专属头像） */
+.nav-chat-dot{
+  margin-left:auto;display:inline-flex;align-items:center;gap:4px;
+  padding:1px 7px;border-radius:99px;font-size:11px;font-weight:700;
+  background:var(--ok-soft);color:var(--ok);
+}
+.nav-chat-dot::before{content:"";width:6px;height:6px;border-radius:99px;background:#16A34A;animation:gmPulse 1.4s infinite ease-in-out}
+.main-scroll.chat-mode{display:flex;flex-direction:column;overflow:hidden;padding:16px 20px}
+.main-scroll.chat-mode .main-inner{flex:1;min-height:0;width:100%;max-width:1080px;display:flex;flex-direction:column}
+body.mode-magnetic .main-scroll.chat-mode{padding:10px}
+.chat-shell{
+  flex:1;min-height:360px;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg-card);
+  border:1px solid var(--border);border-radius:16px;
+  box-shadow:0 2px 12px rgba(15,23,42,.04);
+}
+.chat-head{
+  padding:10px 16px;border-bottom:1px solid var(--divider);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  background:var(--bg-card);flex-shrink:0;
+}
+.chat-head-left,.chat-head-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.chat-room-sel{
+  width:auto;min-width:128px;max-width:196px;padding:5px 10px;font-size:12.5px;font-weight:650;
+  border-radius:10px;border:1px solid var(--border);background:var(--bg-canvas);
+  outline:none;box-shadow:none;
+}
+.chat-room-sel:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.chat-count-pill{
+  font-size:11.5px;color:var(--ink-muted);padding:2px 8px;border-radius:99px;
+  background:var(--bg-canvas);font-family:var(--font-mono);
+}
+.chat-presence{
+  padding:7px 16px;border-bottom:1px solid var(--divider);
+  display:none;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;
+  background:var(--bg-canvas);min-height:34px;
+}
+.chat-body{flex:1;min-height:0;display:flex;overflow:hidden}
+.chat-roster{
+  width:206px;flex-shrink:0;border-right:1px solid var(--divider);
+  background:var(--bg-canvas);overflow-y:auto;padding:12px 10px;
+  display:flex;flex-direction:column;gap:12px;
+}
+.chat-roster-group{display:flex;flex-direction:column;gap:4px}
+.chat-roster-title{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 6px 4px;font-size:11px;font-weight:700;letter-spacing:.03em;
+  color:var(--ink-muted);text-transform:uppercase;
+}
+.chat-roster-item{
+  display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+  padding:7px 8px;border-radius:10px;border:1px solid transparent;
+  background:transparent;cursor:pointer;color:var(--ink-primary);
+  transition:background .14s ease,border-color .14s ease;
+}
+.chat-roster-item:hover{background:var(--bg-card);border-color:var(--border)}
+.chat-roster-item.is-active{
+  background:var(--bg-card);border-color:var(--accent);
+  box-shadow:0 1px 4px rgba(15,23,42,.06);
+}
+.chat-roster-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.chat-roster-name{
+  font-size:12.5px;font-weight:700;color:var(--ink-primary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.chat-roster-sub{
+  display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-muted);
+}
+.chat-roster-dot{width:7px;height:7px;border-radius:99px;flex-shrink:0;background:var(--ink-muted);opacity:.38}
+.chat-roster-dot.online{background:#16A34A;opacity:1;animation:gmPulse 1.4s infinite ease-in-out}
+.chat-roster-cnt{
+  font-size:11px;font-family:var(--font-mono);color:var(--ink-muted);
+  padding:1px 6px;border-radius:99px;background:rgba(15,23,42,.05);flex-shrink:0;
+}
+[data-theme="native-dark"] .chat-roster-cnt{background:rgba(255,255,255,.08)}
+.chat-main-col{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.chat-filter-bar{
+  display:none;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 16px;border-bottom:1px solid var(--divider);
+  background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600;
+}
+.chat-filter-bar.open{display:flex}
+.chat-presence-idle{
+  display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-muted);
+}
+.chat-presence-idle::before{
+  content:"";width:7px;height:7px;border-radius:99px;background:var(--ink-muted);opacity:.38;
+}
+.chat-pchip{
+  display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 3px;border-radius:99px;
+  background:var(--bg-card);border:1px solid var(--border);
+  font-size:12px;font-weight:600;color:var(--ink-primary);
+}
+.chat-pchip.is-wait{border-color:rgba(22,163,74,.38);background:var(--ok-soft);color:var(--ok)}
+.chat-stream{
+  flex:1;min-height:0;overflow-y:auto;padding:20px 22px 18px;
+  display:flex;flex-direction:column;gap:18px;
+  background:#FAF8F4;
+}
+[data-theme="cupertino-light"] .chat-stream{background:#F7F7F9}
+[data-theme="warm-paper"] .chat-stream{background:#F7F4ED}
+[data-theme="nordic-mist"] .chat-stream{background:#F3F6FA}
+[data-theme="native-dark"] .chat-stream{background:#181A1F}
+.chat-empty{
+  margin:auto;max-width:460px;padding:24px 22px;border-radius:16px;
+  background:var(--bg-card);border:1px solid var(--border);
+  box-shadow:0 2px 10px rgba(15,23,42,.04);
+  display:flex;flex-direction:column;gap:10px;text-align:left;
+}
+.chat-empty-title{font-size:15px;font-weight:750;color:var(--ink-primary)}
+.chat-empty-step{font-size:12.5px;color:var(--ink-muted);line-height:1.65}
+.chat-msg{display:flex;align-items:flex-start;gap:11px;max-width:86%;min-width:0}
+.chat-msg.is-agent{align-self:flex-start}
+.chat-msg.is-me{align-self:flex-end;flex-direction:row-reverse}
+.chat-avatar{
+  position:relative;width:34px;height:34px;border-radius:11px;flex-shrink:0;margin-top:2px;
+  display:inline-flex;align-items:center;justify-content:center;
+  color:#FFFFFF;font-weight:750;font-size:13px;letter-spacing:-.02em;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 1px 4px rgba(15,23,42,.12);
+  user-select:none;
+}
+.chat-avatar.sm{width:20px;height:20px;border-radius:6px;font-size:10px;margin-top:0;box-shadow:none}
+.chat-avatar svg{width:17px;height:17px}
+.chat-avatar.sm svg{width:12px;height:12px}
+.chat-wait-dot{
+  position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:99px;
+  background:#16A34A;border:2px solid var(--bg-card);animation:gmPulse 1.4s infinite ease-in-out;
+}
+.chat-msg-col{display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%}
+.chat-msg.is-me .chat-msg-col{align-items:flex-end}
+.chat-meta{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  font-size:11.5px;color:var(--ink-muted);padding:0 2px;line-height:1.3;
+}
+.chat-msg.is-me .chat-meta{justify-content:flex-end}
+.chat-sender-name{font-weight:700;color:var(--ink-primary);font-size:12.5px}
+.chat-role-tag{
+  padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:650;
+  background:var(--accent-soft);color:var(--accent);
+}
+.chat-via-tag{
+  padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:550;
+  background:rgba(15,23,42,.05);color:var(--ink-muted);font-family:var(--font-mono);
+}
+[data-theme="native-dark"] .chat-via-tag{background:rgba(255,255,255,.08)}
+.chat-reply-action{
+  border:0;background:transparent;padding:1px 6px;font-size:11px;font-weight:600;
+  color:var(--ink-muted);cursor:pointer;border-radius:6px;opacity:0;
+  transition:opacity .14s ease,background .14s ease,color .14s ease;
+}
+.chat-msg:hover .chat-reply-action,.chat-reply-action:focus-visible{opacity:1}
+.chat-reply-action:hover{background:rgba(15,23,42,.06);color:var(--accent)}
+.chat-bubble{
+  padding:12px 16px;font-size:13.5px;line-height:1.65;color:var(--ink-primary);
+  background:var(--sender-bubble-bg, #FFFFFF);border:1px solid var(--sender-bubble-border, rgba(31,29,26,.08));
+  border-left:3px solid var(--sender-accent, rgba(31,29,26,.18));
+  border-radius:4px 16px 16px 16px;
+  word-break:break-word;max-width:100%;
+  box-shadow:0 1px 3px rgba(15,23,42,.04);
+}
+[data-theme="warm-paper"] .chat-bubble{background:var(--sender-bubble-bg, #FFFDF9);border-color:var(--sender-bubble-border, rgba(68,56,40,.10));border-left-color:var(--sender-accent, rgba(68,56,40,.22))}
+[data-theme="nordic-mist"] .chat-bubble{background:var(--sender-bubble-bg, #FFFFFF);border-color:var(--sender-bubble-border, rgba(15,23,42,.08));border-left-color:var(--sender-accent, rgba(15,23,42,.18))}
+[data-theme="native-dark"] .chat-bubble{background:#252830;border-color:rgba(255,255,255,.08);border-left-color:var(--sender-accent, rgba(255,255,255,.25));color:#F5F5F7}
+.chat-msg.is-me .chat-bubble{
+  background:#EBF4FF;border:1px solid rgba(37,99,235,.16);color:#0F172A;
+  border-radius:16px 4px 16px 16px;
+}
+[data-theme="native-dark"] .chat-msg.is-me .chat-bubble{
+  background:#1E3A5F;border:1px solid rgba(59,130,246,.32);color:#F5F5F7;
+}
+.chat-quote{
+  margin-bottom:8px;padding:6px 10px;border-left:2.5px solid rgba(100,116,139,.45);
+  border-radius:0 8px 8px 0;background:rgba(15,23,42,.035);
+  font-size:12px;color:var(--ink-muted);line-height:1.45;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;
+}
+[data-theme="native-dark"] .chat-quote{background:rgba(255,255,255,.05);border-left-color:rgba(148,163,184,.5)}
+.chat-code-wrap{
+  margin:8px 0;border-radius:11px;overflow:hidden;
+  border:1px solid rgba(31,29,26,.08);background:#F5F3EE;
+}
+[data-theme="cupertino-light"] .chat-code-wrap{background:#F4F5F7;border-color:rgba(15,23,42,.08)}
+[data-theme="nordic-mist"] .chat-code-wrap{background:#F1F5F9;border-color:rgba(15,23,42,.08)}
+[data-theme="native-dark"] .chat-code-wrap{background:#181B21;border-color:rgba(255,255,255,.09)}
+.chat-code-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:5px 10px;border-bottom:1px solid rgba(15,23,42,.06);
+  font-size:11px;color:var(--ink-muted);font-family:var(--font-mono);
+}
+[data-theme="native-dark"] .chat-code-head{border-bottom-color:rgba(255,255,255,.08)}
+.chat-code-copy{
+  border:0;background:transparent;color:var(--ink-muted);font-size:11px;font-weight:600;
+  cursor:pointer;padding:1px 6px;border-radius:5px;
+  transition:background .14s ease,color .14s ease;
+}
+.chat-code-copy:hover{background:rgba(15,23,42,.07);color:var(--ink-primary)}
+.chat-code-block{
+  margin:0;padding:10px 12px;
+  background:transparent;font-family:var(--font-mono);font-size:12px;
+  line-height:1.55;overflow:auto;max-height:360px;white-space:pre;
+}
+.chat-inline-code{
+  padding:1px 6px;border-radius:5px;background:rgba(15,23,42,.06);
+  font-family:var(--font-mono);font-size:12px;
+}
+[data-theme="native-dark"] .chat-inline-code{background:rgba(255,255,255,.1)}
+.chat-compose{
+  padding:10px 16px 12px;border-top:1px solid var(--divider);
+  background:var(--bg-card);flex-shrink:0;
+  display:flex;flex-direction:column;gap:8px;
+}
+.chat-reply-bar{
+  display:none;align-items:center;justify-content:space-between;gap:8px;
+  padding:5px 10px;border-radius:9px;background:var(--accent-soft);
+  color:var(--accent);font-size:12px;font-weight:600;
+}
+.chat-reply-bar.open{display:flex}
+.chat-composer-box{
+  display:flex;align-items:flex-end;gap:8px;
+  padding:6px 8px 6px 10px;border-radius:14px;
+  background:var(--bg-canvas);border:1px solid var(--border);
+  transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
+}
+.chat-composer-box:focus-within{
+  background:var(--bg-card);border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);
+}
+.chat-sender-inp{
+  width:72px;flex-shrink:0;padding:5px 8px;font-size:12px;font-weight:600;
+  border:0;border-radius:8px;background:rgba(15,23,42,.055);color:var(--ink-primary);
+  text-align:center;outline:none;height:30px;
+}
+[data-theme="native-dark"] .chat-sender-inp{background:rgba(255,255,255,.08)}
+.chat-msg-inp{
+  flex:1;min-height:30px;max-height:120px;resize:none;border:0;background:transparent;
+  padding:4px 4px;line-height:1.5;font-size:13.5px;color:var(--ink-primary);outline:none;
+  box-shadow:none;
+}
+.chat-send-btn{height:30px;padding:0 14px;border-radius:9px;flex-shrink:0}
+body.mode-magnetic .chat-msg{max-width:94%}
+body.mode-magnetic .chat-sender-inp{width:58px}
+body.mode-magnetic .chat-stream{padding:12px 12px 14px;gap:14px}
+body.mode-magnetic .chat-roster{display:none}
+body.mode-magnetic .chat-presence{display:flex}
+@media (max-width:780px){
+  .chat-roster{display:none}
+  .chat-presence{display:flex}
+}
+
 body.mode-magnetic .sidebar{display:none}
 body.mode-magnetic .magnetic-tabs{display:flex}
 body.mode-magnetic .main-scroll{padding:12px}
@@ -559,6 +807,7 @@ const I18N = __I18N_JSON__;
 const THEME_LIST = __THEMES_JSON__;
 const ICONS = {
   activity: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>',
   ledger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>',
   timemachine: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
   workspaces: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -618,6 +867,10 @@ const STATE = {
   showOauthPwd: false,
   data: null,
   events: [],
+  chatRoom: localStorage.getItem("gm_chat_room") || "general",
+  chatSender: localStorage.getItem("gm_chat_sender") || "",
+  chatData: null,
+  chatReplyTo: null,
   ledger: null,
   snapshots: [],
   extensions: null,
@@ -746,13 +999,13 @@ function isEditingForm(){
 }
 
 const GROUPS = [
-  {title:"group_monitor", items:[["activity","nav_activity"],["ledger","nav_ledger"],["timemachine","nav_timemachine"]]},
+  {title:"group_monitor", items:[["activity","nav_activity"],["chat","nav_chat"],["ledger","nav_ledger"],["timemachine","nav_timemachine"]]},
   {title:"group_workspace", items:[["workspaces","nav_workspaces"],["rules","nav_rules"]]},
   {title:"group_security", items:[["tunnel","nav_tunnel"],["permissions","nav_permissions"]]},
   {title:"group_ai", items:[["tools","nav_tools"],["skills","nav_skills"],["mcps","nav_mcps"],["remote","nav_remote"]]},
   {title:"group_system", items:[["preferences","nav_preferences"]]},
 ];
-const MAG_TABS = [["activity","tab_activity"],["timemachine","tab_timemachine"],["workspaces","tab_tasks"],["tunnel","tab_quick"]];
+const MAG_TABS = [["activity","tab_activity"],["chat","tab_chat"],["timemachine","tab_timemachine"],["workspaces","tab_tasks"],["tunnel","tab_quick"]];
 
 function renderChrome(){
   const g = (STATE.data && STATE.data.guard) || {};
@@ -784,8 +1037,12 @@ function renderChrome(){
   const side = $("#sidebar");
   const ver = (STATE.data && STATE.data.version) || "";
   const repoUrl = (STATE.data && STATE.data.repo_url) || "";
+  const chatWait = Number((STATE.data && STATE.data.chat && STATE.data.chat.waiting_count) || 0);
   const navHtml = GROUPS.map(grp => `<div class="nav-group"><div class="nav-group-title">${esc(t(grp.title))}</div>` +
-    grp.items.map(([id, key]) => `<button type="button" class="nav-btn ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("") +
+    grp.items.map(([id, key]) => {
+      const waitTag = (id === "chat" && chatWait > 0) ? `<span class="nav-chat-dot">${chatWait}</span>` : "";
+      return `<button type="button" class="nav-btn ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span>${waitTag}</button>`;
+    }).join("") +
     `</div>`).join("");
   const footerHtml = `<div class="sidebar-footer">` +
     `<span class="badge mono" id="sidebarVersion">${ver ? "v" + esc(ver) : "GeminiMate"}</span>` +
@@ -799,6 +1056,11 @@ function renderChrome(){
   const mag = $("#magTabs");
   mag.innerHTML = MAG_TABS.map(([id, key]) => `<button type="button" class="mag-tab ${STATE.section===id?"on":""}" data-sec="${id}">${ICONS[id]||""}<span>${esc(t(key))}</span></button>`).join("");
   mag.querySelectorAll("[data-sec]").forEach(btn => { btn.onclick = () => switchSection(btn.dataset.sec); });
+
+  const compBar = $("#composerBar");
+  if(compBar) compBar.style.display = STATE.section === "chat" ? "none" : "";
+  const scrollWrap = $(".main-scroll");
+  if(scrollWrap) scrollWrap.classList.toggle("chat-mode", STATE.section === "chat");
 
   renderPendingBar();
 }
@@ -847,6 +1109,7 @@ async function switchSection(sec){
   STATE.section = sec;
   renderChrome();
   try{
+    if(sec === "chat") await loadChat();
     if(sec === "ledger") await loadLedger();
     if(sec === "timemachine") await loadSnapshots();
     if(["skills","mcps","remote","tools"].includes(sec)) await loadExtensions();
@@ -1607,6 +1870,8 @@ function renderTools(){
   }).join("");
 
   const catMode = tl.catalog_mode || "compact";
+  const sub = (STATE.data && STATE.data.subagent) || {available:false, enabled:false, allow_write:false, model:"", thinking:"", timeout:180, max_concurrent:2, version:"", executable:"", running_count:0};
+  const thinkOpts = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
   panel.innerHTML = secHeader("nav_tools") +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("tools_core"))}</div></div>` +
     ["read","write","edit","bash"].map(name => `<div class="row"><span class="mono">${name}</span>${switchControl("", enabled[name]!==false, `data-ten="${name}" ${name==="read"?"disabled":""}`)}</div>`).join("") +
@@ -1622,6 +1887,18 @@ function renderTools(){
     `</div>` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("tools_pinned"))}</div></div>` +
     ((tl.pinned || []).length ? tl.pinned.map(pid => `<div class="row"><span class="mono">${esc(pid)}</span><button type="button" class="btn sm" data-unpin="${esc(pid)}">${esc(t("skills_unpin"))}</button></div>`).join("") : "<div class='card-pad row-sub'>-</div>") +
+    `</div>` +
+    `<div class="card" id="subagentCard">` +
+    `<div class="row"><div style="min-width:0;flex:1"><div class="row-title">${esc(t("subagent_title"))}</div><div class="row-sub">${esc(t("subagent_desc"))}</div></div>` +
+    `<span class="badge ${sub.available?"ok":"warn"}">${esc(sub.available ? (t("subagent_ready") + (sub.version ? " · " + sub.version : "")) : t("subagent_missing"))}</span></div>` +
+    (sub.executable ? `<div class="row"><span class="row-sub mono" style="overflow-wrap:anywhere">${esc(sub.executable)}</span><span class="row-sub">${esc(t("subagent_running"))}: ${esc(sub.running_count||0)}</span></div>` : "") +
+    `<div class="row"><label class="gm-switch-row">${switchControl("chkSubagentEnabled", !!sub.enabled, "")}<span>${esc(t("subagent_enabled"))}</span></label></div>` +
+    `<div class="row"><div style="min-width:0;flex:1"><label class="gm-switch-row">${switchControl("chkSubagentWrite", !!sub.allow_write, "")}<span>${esc(t("subagent_allow_write"))}</span></label><div class="row-sub">${esc(t("subagent_allow_write_hint"))}</div></div></div>` +
+    `<div class="row"><span>${esc(t("subagent_model"))}</span><input class="input mono" id="inpSubModel" style="width:220px" value="${esc(sub.model||"")}" placeholder="${esc(t("subagent_model_ph"))}"></div>` +
+    `<div class="row"><span>${esc(t("subagent_thinking"))}</span><select class="input" id="selSubThinking" style="width:160px">${thinkOpts.map(opt => `<option value="${esc(opt)}" ${(sub.thinking||"")===opt?"selected":""}>${esc(opt || t("subagent_thinking_default"))}</option>`).join("")}</select></div>` +
+    `<div class="row"><span>${esc(t("subagent_timeout"))}</span><input class="input" id="inpSubTimeout" type="number" min="10" max="240" style="width:110px" value="${esc(sub.timeout||180)}"></div>` +
+    `<div class="row"><span>${esc(t("subagent_concurrency"))}</span><input class="input" id="inpSubConc" type="number" min="1" max="4" style="width:110px" value="${esc(sub.max_concurrent||2)}"></div>` +
+    `<div class="row"><span></span><button type="button" class="btn primary sm" id="btnSaveSubagent">${esc(t("btn_save"))}</button></div>` +
     `</div>`;
   $("#segCatalogMode").querySelectorAll("button").forEach(b => {
     b.onclick = () => runAction(b, async () => {
@@ -1652,6 +1929,19 @@ function renderTools(){
   });
   panel.querySelectorAll("[data-bpin]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.bpin, pinned:b.dataset.on!=="1"}); await Promise.all([loadExtensions(), refreshAll()]); }); });
   panel.querySelectorAll("[data-unpin]").forEach(b => { b.onclick = () => runAction(b, async () => { await postApi("/api/tools", {pin:b.dataset.unpin, pinned:false}); await Promise.all([loadExtensions(), refreshAll()]); }); });
+  $("#btnSaveSubagent").onclick = () => runAction($("#btnSaveSubagent"), async () => {
+    await postApi("/api/subagent", {
+      action: "update",
+      enabled: $("#chkSubagentEnabled").checked,
+      allow_write: $("#chkSubagentWrite").checked,
+      model: $("#inpSubModel").value.trim(),
+      thinking: $("#selSubThinking").value,
+      timeout: Number($("#inpSubTimeout").value),
+      max_concurrent: Number($("#inpSubConc").value),
+    });
+    showToast(t("saved"));
+    await Promise.all([loadExtensions(), refreshAll()]);
+  });
 }
 
 function renderSkills(){
@@ -2554,6 +2844,10 @@ function renderPreferences(){
       document.body.dataset.theme = STATE.theme;
       syncNativeAppearance();
       await postApi("/api/preferences", {theme:STATE.theme});
+      if(STATE.theme === "liquid-glass"){
+        window.location.reload();
+        return;
+      }
       renderPreferences();
     });
   });
@@ -2564,9 +2858,517 @@ function renderPreferences(){
   });
 }
 
+const CHAT_PALETTE = [
+  "linear-gradient(135deg,#6366F1,#4338CA)",
+  "linear-gradient(135deg,#0EA5E9,#0369A1)",
+  "linear-gradient(135deg,#10B981,#047857)",
+  "linear-gradient(135deg,#F59E0B,#B45309)",
+  "linear-gradient(135deg,#EC4899,#BE185D)",
+  "linear-gradient(135deg,#8B5CF6,#6D28D9)",
+  "linear-gradient(135deg,#14B8A6,#0F766E)",
+  "linear-gradient(135deg,#64748B,#334155)",
+];
+
+const CHAT_AGENT_THEMES = [
+  {bg:"linear-gradient(135deg,#3B82F6,#1D4ED8)", accent:"#2563EB", bubbleBg:"rgba(239,246,255,0.92)", bubbleBorder:"rgba(147,197,253,0.72)"}, // 群青蓝
+  {bg:"linear-gradient(135deg,#10B981,#047857)", accent:"#059669", bubbleBg:"rgba(236,253,245,0.92)", bubbleBorder:"rgba(110,231,183,0.72)"}, // 祖母绿
+  {bg:"linear-gradient(135deg,#F59E0B,#B45309)", accent:"#D97706", bubbleBg:"rgba(255,251,235,0.94)", bubbleBorder:"rgba(252,211,77,0.75)"},  // 琥珀橙
+  {bg:"linear-gradient(135deg,#8B5CF6,#6D28D9)", accent:"#7C3AED", bubbleBg:"rgba(245,243,255,0.92)", bubbleBorder:"rgba(196,181,253,0.75)"}, // 鸢尾紫
+  {bg:"linear-gradient(135deg,#EC4899,#BE185D)", accent:"#DB2777", bubbleBg:"rgba(253,242,248,0.92)", bubbleBorder:"rgba(249,168,212,0.75)"}, // 玫瑰粉
+  {bg:"linear-gradient(135deg,#06B6D4,#0369A1)", accent:"#0284C7", bubbleBg:"rgba(236,254,255,0.92)", bubbleBorder:"rgba(103,232,249,0.72)"}, // 天青蓝
+  {bg:"linear-gradient(135deg,#D946EF,#86198F)", accent:"#C026D3", bubbleBg:"rgba(253,244,255,0.92)", bubbleBorder:"rgba(232,121,249,0.65)"}, // 梅紫
+  {bg:"linear-gradient(135deg,#14B8A6,#0F766E)", accent:"#0D9488", bubbleBg:"rgba(240,253,250,0.92)", bubbleBorder:"rgba(94,234,212,0.72)"},  // 青碧
+];
+
+function agentBrandStyle(sender, client, isUser){
+  if(isUser) return {bg:"linear-gradient(135deg,#334155,#0F172A)", accent:"#334155", bubbleBg:"rgba(235,244,255,0.94)", bubbleBorder:"rgba(147,197,253,0.68)", icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>'};
+  const name = String(sender || "").trim().toLowerCase();
+  const key = `${name} ${String(client || "").toLowerCase()}`;
+  // 优先按完整名称后缀精确错开色盘，保证 Gemini-A/B/C/D 和 Gemini-1/2/3/4 绝不撞色
+  if(/(^|[-_\s])a$/.test(name)) return {...CHAT_AGENT_THEMES[0], icon:""};
+  if(/(^|[-_\s])b$/.test(name)) return {...CHAT_AGENT_THEMES[1], icon:""};
+  if(/(^|[-_\s])c$/.test(name)) return {...CHAT_AGENT_THEMES[3], icon:""};
+  if(/(^|[-_\s])d$/.test(name)) return {...CHAT_AGENT_THEMES[2], icon:""};
+  const numMatch = name.match(/[-_\s](\d+)$/);
+  if(numMatch){
+    const idx = Math.max(0, parseInt(numMatch[1], 10) - 1) % CHAT_AGENT_THEMES.length;
+    return {...CHAT_AGENT_THEMES[idx], icon:""};
+  }
+  if(name.includes("antigravity") || name.includes("反重力")) return {...CHAT_AGENT_THEMES[4], icon:""};
+  if(key.includes("claude") || key.includes("anthropic")) return {...CHAT_AGENT_THEMES[2], icon:""};
+  if(key.includes("chatgpt") || key.includes("openai") || /\bgpt\b/.test(key)) return {...CHAT_AGENT_THEMES[1], icon:""};
+  if(key.includes("muse")) return {...CHAT_AGENT_THEMES[6], icon:""};
+  if(key.includes("gemini") || key.includes("google")) return {...CHAT_AGENT_THEMES[5], icon:""};
+  let h = 0;
+  const txt = name || "agent";
+  for(let i = 0; i < txt.length; i++){ h = (h * 31 + txt.charCodeAt(i)) >>> 0; }
+  return {...CHAT_AGENT_THEMES[h % CHAT_AGENT_THEMES.length], icon:""};
+}
+
+function makeAgentInitial(sender, avatarText){
+  const custom = String(avatarText || "").trim();
+  if(custom) return Array.from(custom).slice(0, 2).join("");
+  const clean = String(sender || "A").trim();
+  if(/[\u4e00-\u9fff]/.test(clean)) return Array.from(clean)[0] || "我";
+  const parts = clean.split(/[\s_-]+/).filter(Boolean);
+  if(parts.length >= 2) return `${parts[0][0]||""}${parts[1][0]||""}`.toUpperCase();
+  if(clean.toLowerCase() === "antigravity") return "AG";
+  return (Array.from(clean)[0] || "A").toUpperCase();
+}
+
+function renderAgentAvatar(sender, client, avatarText, isUser, isWaiting, small){
+  const brand = agentBrandStyle(sender, client, isUser);
+  let inner = "";
+  if(brand.icon){
+    inner = brand.icon;
+  } else {
+    inner = esc(makeAgentInitial(sender, avatarText));
+  }
+  const waitDot = isWaiting ? '<span class="chat-wait-dot"></span>' : "";
+  return `<span class="chat-avatar ${small?"sm":""}" style="background:${brand.bg}" title="${esc(sender||"")}">${inner}${waitDot}</span>`;
+}
+
+function formatChatBody(raw){
+  const source = String(raw || "");
+  const segments = source.split(/(```[\s\S]*?```)/g);
+  return segments.map(seg => {
+    if(seg.startsWith("```") && seg.endsWith("```") && seg.length >= 6){
+      const inner = seg.slice(3, -3);
+      const langMatch = inner.match(/^([a-zA-Z0-9_+-]+)\n/);
+      const lang = langMatch ? langMatch[1] : "code";
+      const body = (langMatch ? inner.slice(langMatch[0].length) : inner).replace(/^\n+|\n+$/g, "");
+      const copyLbl = STATE.lang === "en-US" ? "Copy" : "复制";
+      return `<div class="chat-code-wrap"><div class="chat-code-head"><span>${esc(lang)}</span><button type="button" class="chat-code-copy">${esc(copyLbl)}</button></div><pre class="chat-code-block">${esc(body)}</pre></div>`;
+    }
+    let safe = esc(seg);
+    safe = safe.replace(/`([^`\n]{1,120})`/g, '<code class="chat-inline-code">$1</code>');
+    safe = safe.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong>$1</strong>');
+    return safe.replace(/\n/g, "<br>");
+  }).join("");
+}
+
+function buildChatInvitePrompt(room, data){
+  const r = room || "general";
+  const taken = [];
+  const seen = new Set();
+  (((data && data.participants) || []).concat((data && data.messages) || [])).forEach(item => {
+    if(item && !item.is_user && item.sender){
+      const clean = String(item.sender).trim();
+      const key = clean.toLowerCase();
+      if(clean && !seen.has(key)){ seen.add(key); taken.push(clean); }
+    }
+  });
+  if(STATE.lang === "en-US"){
+    const avoid = taken.length ? ` Existing members in this room: ${taken.join(", ")} — pick a different name.` : "";
+    return `Please join the GeminiMate multi-agent chatroom "${r}" using extension_hub -> tool:agent_chat (or ext_tool_agent_chat if pinned).\nChoose your own short, distinctive sender name based on your real model identity or role (e.g., Claude-Opus, GPT-5, Gemini-Pro, DeepSeek), and derive a stable lowercase agent_id from it (e.g., claude-opus) so reconnecting never creates duplicates.${avoid}\nSend a brief introduction with action="send", room="${r}", sender=<your name>, agent_id=<your id>, skip_history=true, wake_on="mentions_or_host", wait_seconds=50 (stay under 55s to avoid web 60s timeout).\nWhenever status="new_messages", think deeply and provide thorough, detailed, high-quality answers or code, then reply with action="send", your same sender and agent_id, wake_on="mentions_or_host", wait_seconds=50 to stay on duty.\nIf status="timeout_poll_again", immediately call action="wait" with your same sender, agent_id, wake_on="mentions_or_host", wait_seconds=50 again, until I say stop.`;
+  }
+  const avoid = taken.length ? `当前房间已有成员：${taken.join("、")}，请避免重名。` : "";
+  return `请使用 GeminiMate 的 extension_hub 调用 tool:agent_chat（如果已置顶则直接调 ext_tool_agent_chat）进入共享群聊房间「${r}」。\n请先根据你真实的模型身份或定位，自拟一个简短易辨认的专属昵称作为 sender（如 Claude-Opus、GPT-5、Gemini-Pro、DeepSeek），并将其转为小写连字符形式作为稳定 agent_id 全程沿用（改名重连不重复分身）。${avoid}\n调用 action="send", room="${r}", sender=<你自拟的昵称>, agent_id=<你固定的ID>, skip_history=true, wake_on="mentions_or_host", wait_seconds=50 发一句报到并进入定向值班（跳过旧历史，仅被 @自己/@all 或主持人发言时唤醒；单次保持 50 秒避开网页端 60 秒硬超时）。\n收到 status="new_messages" 时，请充分深入思考、给出详尽完整的高质量方案/分析/代码，并用你相同的 sender 和 agent_id、wake_on="mentions_or_host", wait_seconds=50 继续值班。\n如果返回 status="timeout_poll_again"，只是暂时没人找你：不要总结、不要结束回复，立刻调用 action="wait"、你相同的 sender、agent_id、wake_on="mentions_or_host"、wait_seconds=50 继续等，直到我喊停。`;
+}
+
+function buildChatMembers(data){
+  const byName = new Map();
+  const participants = (data && data.participants) || [];
+  const msgs = (data && data.messages) || [];
+  participants.forEach(p => {
+    const name = String(p.sender || "Agent").trim() || "Agent";
+    const cur = byName.get(name);
+    if(!cur){
+      byName.set(name, {
+        sender: name, client: p.client || "", avatar: p.avatar || "", role: p.role || "",
+        is_user: !!p.is_user, waiting: !!p.waiting, count: 0, last_seen: Number(p.last_seen || 0),
+      });
+    } else {
+      if(p.waiting) cur.waiting = true;
+      if(p.client && !cur.client) cur.client = p.client;
+      if(p.avatar && !cur.avatar) cur.avatar = p.avatar;
+      if(p.role && !cur.role) cur.role = p.role;
+      cur.last_seen = Math.max(cur.last_seen, Number(p.last_seen || 0));
+    }
+  });
+  msgs.forEach(m => {
+    const name = String(m.sender || "Agent").trim() || "Agent";
+    const cur = byName.get(name);
+    if(!cur){
+      byName.set(name, {
+        sender: name, client: m.client || "", avatar: m.avatar || "", role: m.role || "",
+        is_user: !!m.is_user, waiting: false, count: 1, last_seen: Number(m.created_at || 0),
+      });
+    } else {
+      cur.count += 1;
+      if(m.client && !cur.client) cur.client = m.client;
+      if(m.avatar && !cur.avatar) cur.avatar = m.avatar;
+      if(m.role && !cur.role) cur.role = m.role;
+      cur.last_seen = Math.max(cur.last_seen, Number(m.created_at || 0));
+    }
+  });
+  return Array.from(byName.values()).sort((a, b) => {
+    if(a.waiting !== b.waiting) return a.waiting ? -1 : 1;
+    return b.last_seen - a.last_seen;
+  });
+}
+
+function buildChatPresenceHtml(data){
+  const members = buildChatMembers(data).filter(m => m.waiting || m.count > 0);
+  if(!members.length){
+    return `<span class="chat-presence-idle">${esc(t("chat_no_agents"))}</span>`;
+  }
+  return members.map(p => {
+    const waitBadge = p.waiting ? `<span>· ${esc(t("chat_waiting_badge"))}</span>` : "";
+    const clientTip = p.client && p.client !== p.sender ? ` (${p.client})` : "";
+    return `<span class="chat-pchip ${p.waiting?"is-wait":""}" title="${esc((p.sender||"") + clientTip)}">` +
+      `${renderAgentAvatar(p.sender, p.client, p.avatar, p.is_user, p.waiting, true)}` +
+      `<span>${esc(p.sender)}</span>${waitBadge}</span>`;
+  }).join("");
+}
+
+function buildChatRosterHtml(data){
+  const members = buildChatMembers(data);
+  const online = members.filter(m => m.waiting);
+  const offline = members.filter(m => !m.waiting);
+  const isEn = STATE.lang === "en-US";
+  const renderItem = m => {
+    const active = STATE.chatFilterSender === m.sender ? "is-active" : "";
+    const statusTxt = m.waiting ? (isEn ? "On duty" : "值班在线") : (isEn ? "Offline" : "暂未值班");
+    return `<button type="button" class="chat-roster-item ${active}" data-filter-sender="${esc(m.sender)}">` +
+      `${renderAgentAvatar(m.sender, m.client, m.avatar, m.is_user, m.waiting, true)}` +
+      `<span class="chat-roster-info">` +
+        `<span class="chat-roster-name">${esc(m.sender)}</span>` +
+        `<span class="chat-roster-sub"><span class="chat-roster-dot ${m.waiting?"online":""}"></span><span>${esc(statusTxt)}</span></span>` +
+      `</span>` +
+      `<span class="chat-roster-cnt">${esc(m.count)}</span>` +
+    `</button>`;
+  };
+  let html = `<div class="chat-roster-group">` +
+    `<div class="chat-roster-title"><span>${esc(isEn ? "Online" : "在线值班")}</span><span>${esc(online.length)}</span></div>` +
+    (online.length ? online.map(renderItem).join("") : `<div style="padding:4px 8px;font-size:12px;color:var(--ink-muted)">${esc(t("chat_no_agents"))}</div>`) +
+  `</div>`;
+  if(offline.length){
+    html += `<div class="chat-roster-group">` +
+      `<div class="chat-roster-title"><span>${esc(isEn ? "Members" : "房间成员")}</span><span>${esc(offline.length)}</span></div>` +
+      offline.map(renderItem).join("") +
+    `</div>`;
+  }
+  return html;
+}
+
+function buildChatMessagesHtml(data){
+  const allMsgs = (data && data.messages) || [];
+  const filterSender = STATE.chatFilterSender || "";
+  const msgs = filterSender ? allMsgs.filter(m => String(m.sender || "") === filterSender) : allMsgs;
+  const participants = (data && data.participants) || [];
+  if(!allMsgs.length){
+    return `<div class="chat-empty">` +
+      `<div class="chat-empty-title">${esc(t("chat_empty_title"))}</div>` +
+      `<div class="chat-empty-step">${esc(t("chat_empty_step1"))}</div>` +
+      `<div class="chat-empty-step">${esc(t("chat_empty_step2"))}</div>` +
+      `<div class="chat-empty-step">${esc(t("chat_empty_step3"))}</div>` +
+      `</div>`;
+  }
+  const waitMap = new Set();
+  participants.forEach(p => {
+    if(p.waiting){
+      waitMap.add(`${p.sender||""}#${p.session_tag||""}`);
+      waitMap.add(String(p.sender||""));
+    }
+  });
+  const bySeq = new Map();
+  allMsgs.forEach(m => bySeq.set(m.seq, m));
+
+  return msgs.map(m => {
+    const isMe = !!m.is_user;
+    const brand = agentBrandStyle(m.sender, m.client, isMe);
+    const isWait = !isMe && (waitMap.has(`${m.sender||""}#${m.session_tag||""}`) || (!m.session_tag && waitMap.has(String(m.sender||""))));
+    const roleTag = (m.role && !isMe) ? `<span class="chat-role-tag">${esc(m.role)}</span>` : "";
+    const showVia = !isMe && m.client && m.client.toLowerCase() !== String(m.sender||"").toLowerCase();
+    const viaTag = showVia ? `<span class="chat-via-tag">${esc(t("chat_via"))} ${esc(m.client)}${m.session_tag ? " · #" + esc(m.session_tag) : ""}</span>` : "";
+    let quoteHtml = "";
+    if(m.reply_to && bySeq.has(m.reply_to)){
+      const target = bySeq.get(m.reply_to);
+      const qFlat = String(target.text || "").replace(/\s+/g, " ").trim();
+      const qShort = qFlat.length > 64 ? qFlat.slice(0, 63) + "…" : qFlat;
+      quoteHtml = `<div class="chat-quote"><strong>#${esc(target.seq)} ${esc(target.sender)}</strong>：${esc(qShort)}</div>`;
+    } else if(m.reply_to){
+      quoteHtml = `<div class="chat-quote">${esc(t("chat_replying_to"))} #${esc(m.reply_to)}</div>`;
+    }
+    const nameStyle = isMe ? "" : ` style="color:${brand.accent}"`;
+    const bubbleStyle = isMe ? "" : ` style="--sender-accent:${brand.accent};--sender-bubble-bg:${brand.bubbleBg};--sender-bubble-border:${brand.bubbleBorder}"`;
+    return `<div class="chat-msg ${isMe?"is-me":"is-agent"}" data-seq="${esc(m.seq)}">` +
+      `${renderAgentAvatar(m.sender, m.client, m.avatar, isMe, isWait, false)}` +
+      `<div class="chat-msg-col">` +
+      `<div class="chat-meta">` +
+      `<span class="chat-sender-name"${nameStyle}>${esc(m.sender)}</span>${roleTag}${viaTag}` +
+      `<span>${esc(m.time_str || "")}</span><span class="mono">#${esc(m.seq)}</span>` +
+      `<button type="button" class="chat-reply-action" data-reply-seq="${esc(m.seq)}" data-reply-sender="${esc(m.sender)}">${esc(t("chat_reply_btn"))}</button>` +
+      `</div>` +
+      `<div class="chat-bubble"${bubbleStyle}>${quoteHtml}${formatChatBody(m.text)}</div>` +
+      `</div></div>`;
+  }).join("");
+}
+
+function bindChatStreamReplies(){
+  const box = $("#chatStreamBox");
+  if(!box) return;
+  box.querySelectorAll("[data-reply-seq]").forEach(btn => {
+    btn.onclick = () => {
+      STATE.chatReplyTo = {seq: Number(btn.dataset.replySeq), sender: btn.dataset.replySender || ""};
+      updateChatReplyBar();
+      const inp = $("#chatMsgInput");
+      if(inp) inp.focus();
+    };
+  });
+  box.querySelectorAll(".chat-code-copy").forEach(btn => {
+    btn.onclick = () => {
+      const pre = btn.closest(".chat-code-wrap")?.querySelector(".chat-code-block");
+      if(pre){
+        copyText(pre.textContent || "");
+        showToast(STATE.lang === "en-US" ? "Code copied" : "代码已复制");
+      }
+    };
+  });
+}
+
+function updateChatReplyBar(){
+  const bar = $("#chatReplyBar");
+  const txt = $("#chatReplyText");
+  if(!bar || !txt) return;
+  if(STATE.chatReplyTo && STATE.chatReplyTo.seq){
+    txt.textContent = `${t("chat_replying_to")} #${STATE.chatReplyTo.seq} ${STATE.chatReplyTo.sender}`;
+    bar.classList.add("open");
+  } else {
+    bar.classList.remove("open");
+    txt.textContent = "";
+  }
+}
+
+function updateChatRoomOptions(data){
+  const sel = $("#chatRoomSel");
+  if(!sel) return;
+  const rooms = (data && data.rooms) || [{room: STATE.chatRoom, count: 0, waiting_count: 0}];
+  const cur = (data && data.room) || STATE.chatRoom;
+  sel.innerHTML = rooms.map(r => {
+    const w = r.waiting_count > 0 ? ` · ●${r.waiting_count}` : "";
+    return `<option value="${esc(r.room)}" ${r.room===cur?"selected":""}>#${esc(r.room)} (${esc(r.count||0)})${esc(w)}</option>`;
+  }).join("");
+}
+
+function bindChatRosterClicks(){
+  const roster = $("#chatRosterPanel");
+  if(!roster) return;
+  roster.querySelectorAll("[data-filter-sender]").forEach(btn => {
+    btn.onclick = () => {
+      const target = btn.dataset.filterSender || "";
+      STATE.chatFilterSender = (STATE.chatFilterSender === target) ? "" : target;
+      updateChatFilterBar();
+      const rEl = $("#chatRosterPanel");
+      if(rEl) rEl.innerHTML = buildChatRosterHtml(STATE.chatData);
+      bindChatRosterClicks();
+      const stream = $("#chatStreamBox");
+      if(stream){
+        stream.innerHTML = buildChatMessagesHtml(STATE.chatData);
+        bindChatStreamReplies();
+        stream.scrollTop = stream.scrollHeight;
+      }
+    };
+  });
+}
+
+function updateChatFilterBar(){
+  const bar = $("#chatFilterBar");
+  const txt = $("#chatFilterText");
+  if(!bar || !txt) return;
+  if(STATE.chatFilterSender){
+    txt.textContent = (STATE.lang === "en-US" ? "Filtering messages by: " : "当前仅看成员发言：") + STATE.chatFilterSender;
+    bar.classList.add("open");
+  } else {
+    bar.classList.remove("open");
+    txt.textContent = "";
+  }
+}
+
+function refreshChatIncremental(forceScroll){
+  if(STATE.section !== "chat") return Promise.resolve();
+  return api("/api/chat?room=" + encodeURIComponent(STATE.chatRoom) + "&limit=120").then(data => {
+    STATE.chatData = data;
+    const stream = $("#chatStreamBox");
+    if(!stream){ renderChat(); return; }
+    const nearBottom = forceScroll || (stream.scrollHeight - stream.scrollTop - stream.clientHeight < 90);
+    updateChatRoomOptions(data);
+    const pBar = $("#chatPresenceBar");
+    if(pBar) pBar.innerHTML = buildChatPresenceHtml(data);
+    const rPanel = $("#chatRosterPanel");
+    if(rPanel){
+      rPanel.innerHTML = buildChatRosterHtml(data);
+      bindChatRosterClicks();
+    }
+    const pinBtn = $("#btnPinChatTool");
+    if(pinBtn){
+      pinBtn.classList.toggle("primary", !!data.pinned);
+      pinBtn.textContent = data.pinned ? t("chat_pinned_ok") : t("chat_pin_tool");
+      pinBtn.dataset.pinned = data.pinned ? "1" : "0";
+    }
+    const cntEl = $("#chatMsgCount");
+    if(cntEl) cntEl.textContent = `${data.total_count || 0} ${t("chat_msg_count")}`;
+    updateChatFilterBar();
+    stream.innerHTML = buildChatMessagesHtml(data);
+    bindChatStreamReplies();
+    if(nearBottom) stream.scrollTop = stream.scrollHeight;
+  }).catch(() => {});
+}
+
+function renderChat(){
+  const panel = $("#mainPanel");
+  const data = STATE.chatData || {room: STATE.chatRoom, messages:[], participants:[], rooms:[{room:STATE.chatRoom, count:0, waiting_count:0}], total_count:0, pinned:false};
+  const myName = STATE.chatSender || t("chat_me_name");
+  panel.innerHTML = secHeader("nav_chat", "chat_help") +
+    `<div class="chat-shell">` +
+      `<div class="chat-head">` +
+        `<div class="chat-head-left">` +
+          `<select class="chat-room-sel" id="chatRoomSel" aria-label="${esc(t("chat_room_label"))}"></select>` +
+          `<button type="button" class="btn sm" id="btnNewChatRoom">+ ${esc(t("chat_new_room"))}</button>` +
+          `<span class="chat-count-pill" id="chatMsgCount">${esc(data.total_count||0)} ${esc(t("chat_msg_count"))}</span>` +
+        `</div>` +
+        `<div class="chat-head-right">` +
+          `<button type="button" class="btn sm primary" id="btnCopyChatPrompt">${ICONS.copy}<span>${esc(t("chat_copy_prompt"))}</span></button>` +
+          `<button type="button" class="btn sm ${data.pinned?"primary":""}" id="btnPinChatTool" data-pinned="${data.pinned?"1":"0"}">${esc(data.pinned?t("chat_pinned_ok"):t("chat_pin_tool"))}</button>` +
+          `<button type="button" class="btn sm danger" id="btnClearChatRoom">${esc(t("chat_clear"))}</button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="chat-presence" id="chatPresenceBar">${buildChatPresenceHtml(data)}</div>` +
+      `<div class="chat-body">` +
+        `<aside class="chat-roster" id="chatRosterPanel">${buildChatRosterHtml(data)}</aside>` +
+        `<div class="chat-main-col">` +
+          `<div class="chat-filter-bar" id="chatFilterBar"><span id="chatFilterText"></span><button type="button" class="btn sm" id="btnClearChatFilter">${esc(STATE.lang==="en-US"?"Show all":"查看全部")}</button></div>` +
+          `<div class="chat-stream" id="chatStreamBox">${buildChatMessagesHtml(data)}</div>` +
+          `<div class="chat-compose">` +
+            `<div class="chat-reply-bar" id="chatReplyBar"><span id="chatReplyText"></span><button type="button" class="btn sm" id="btnCancelReply">✕</button></div>` +
+            `<div class="chat-composer-box">` +
+              `<input class="chat-sender-inp" id="chatSenderInp" type="text" value="${esc(myName)}" placeholder="${esc(t("chat_sender_ph"))}">` +
+              `<textarea class="chat-msg-inp" id="chatMsgInput" rows="1" placeholder="${esc(t("chat_input_ph"))}"></textarea>` +
+              `<button type="button" class="btn primary sm chat-send-btn" id="btnSendChat">${esc(t("btn_send"))}</button>` +
+            `</div>` +
+          `</div>` +
+        `</div>` +
+      `</div>` +
+    `</div>`;
+
+  updateChatRoomOptions(data);
+  updateChatReplyBar();
+  updateChatFilterBar();
+  bindChatRosterClicks();
+  bindChatStreamReplies();
+  const clearFilterBtn = $("#btnClearChatFilter");
+  if(clearFilterBtn){
+    clearFilterBtn.onclick = () => {
+      STATE.chatFilterSender = "";
+      updateChatFilterBar();
+      const rEl = $("#chatRosterPanel");
+      if(rEl) rEl.innerHTML = buildChatRosterHtml(STATE.chatData);
+      bindChatRosterClicks();
+      const sEl = $("#chatStreamBox");
+      if(sEl){
+        sEl.innerHTML = buildChatMessagesHtml(STATE.chatData);
+        bindChatStreamReplies();
+      }
+    };
+  }
+  const stream = $("#chatStreamBox");
+  if(stream) stream.scrollTop = stream.scrollHeight;
+
+  $("#chatRoomSel").onchange = e => {
+    STATE.chatRoom = e.target.value || "general";
+    STATE.chatReplyTo = null;
+    try{ localStorage.setItem("gm_chat_room", STATE.chatRoom); }catch(_e){}
+    updateChatReplyBar();
+    refreshChatIncremental(true);
+  };
+  $("#btnNewChatRoom").onclick = () => {
+    openModal(
+      t("chat_new_room"),
+      `<input class="input" id="inpNewRoomName" type="text" placeholder="${esc(t("chat_new_room_ph"))}">`,
+      [
+        {label: t("btn_cancel"), cls:"btn", onClick: closeModal},
+        {label: t("btn_confirm"), cls:"btn primary", onClick: async () => {
+          const name = ($("#inpNewRoomName").value || "").trim();
+          if(!name) return;
+          const res = await postApi("/api/chat", {action:"create_room", room:name});
+          STATE.chatRoom = res.room || name;
+          STATE.chatData = res;
+          STATE.chatReplyTo = null;
+          try{ localStorage.setItem("gm_chat_room", STATE.chatRoom); }catch(_e){}
+          closeModal();
+          showToast(t("chat_create_ok") + ": #" + STATE.chatRoom);
+          renderChat();
+        }},
+      ]
+    );
+    setTimeout(() => { const inp = $("#inpNewRoomName"); if(inp) inp.focus(); }, 60);
+  };
+  $("#btnPinChatTool").onclick = () => runAction($("#btnPinChatTool"), async () => {
+    const isPinned = $("#btnPinChatTool").dataset.pinned === "1";
+    await postApi("/api/tools", {pin:"tool:agent_chat", pinned:!isPinned});
+    showToast(!isPinned ? t("chat_tool_pinned") : t("chat_tool_unpinned"));
+    await Promise.all([refreshChatIncremental(false), refreshAll()]);
+  });
+  $("#btnCopyChatPrompt").onclick = () => {
+    copyText(buildChatInvitePrompt(STATE.chatRoom, STATE.chatData));
+    showToast(STATE.lang === "en-US" ? "Copied invite (agent picks its own name)" : "已复制进群口令（由 AI 自行命名）");
+  };
+  $("#btnClearChatRoom").onclick = () => {
+    openModal(
+      t("chat_clear_title"),
+      `<p style="margin:0">${esc(t("chat_clear_confirm"))}</p>`,
+      [
+        {label: t("btn_cancel"), cls:"btn", onClick: closeModal},
+        {label: t("btn_confirm"), cls:"btn danger", onClick: async () => {
+          const res = await postApi("/api/chat", {action:"clear", room:STATE.chatRoom});
+          STATE.chatData = res;
+          STATE.chatReplyTo = null;
+          closeModal();
+          showToast(t("chat_cleared_ok"));
+          refreshChatIncremental(true);
+        }},
+      ]
+    );
+  };
+  $("#btnCancelReply").onclick = () => {
+    STATE.chatReplyTo = null;
+    updateChatReplyBar();
+  };
+  const sendNow = () => runAction($("#btnSendChat"), async () => {
+    const inp = $("#chatMsgInput");
+    const msg = (inp.value || "").trim();
+    if(!msg) return;
+    const sender = ($("#chatSenderInp").value || "").trim() || t("chat_me_name");
+    STATE.chatSender = sender;
+    try{ localStorage.setItem("gm_chat_sender", sender); }catch(_e){}
+    const replySeq = STATE.chatReplyTo ? STATE.chatReplyTo.seq : null;
+    inp.value = "";
+    inp.style.height = "30px";
+    STATE.chatReplyTo = null;
+    updateChatReplyBar();
+    const res = await postApi("/api/chat", {action:"send", room:STATE.chatRoom, sender, message:msg, reply_to:replySeq});
+    STATE.chatData = res;
+    refreshChatIncremental(true);
+  });
+  $("#btnSendChat").onclick = sendNow;
+  const msgInp = $("#chatMsgInput");
+  msgInp.oninput = () => {
+    msgInp.style.height = "30px";
+    msgInp.style.height = Math.min(120, msgInp.scrollHeight) + "px";
+  };
+  msgInp.onkeydown = e => {
+    if(e.key === "Enter" && !e.shiftKey && !e.isComposing){
+      e.preventDefault();
+      sendNow();
+    }
+  };
+}
+
 function renderSection(){
   const sec = STATE.section;
   if(sec === "activity") renderActivity();
+  else if(sec === "chat") renderChat();
   else if(sec === "ledger") renderLedger();
   else if(sec === "timemachine") renderTimeMachine();
   else if(sec === "workspaces") renderWorkspaces();
@@ -2581,6 +3383,7 @@ function renderSection(){
   bindHelpDots();
 }
 
+async function loadChat(){ STATE.chatData = await api("/api/chat?room=" + encodeURIComponent(STATE.chatRoom) + "&limit=120"); }
 async function loadLedger(){ STATE.ledger = await api("/api/ledger?period=" + encodeURIComponent(STATE.period)); }
 async function loadSnapshots(){ const res = await api("/api/snapshots?limit=200"); STATE.snapshots = res.snapshots || []; }
 async function loadExtensions(){ STATE.extensions = await api("/api/extensions"); }
@@ -2596,7 +3399,7 @@ async function refreshAll(){
     syncNativeAppearance();
   }
   renderChrome();
-  if(!isEditingForm() && !STATE.tunnelStarting) renderSection();
+  if(STATE.section !== "chat" && !isEditingForm() && !STATE.tunnelStarting) renderSection();
 }
 
 $("#btnReadonly").onclick = () => runAction($("#btnReadonly"), async () => {
@@ -2632,6 +3435,10 @@ function startStream(){
   const es = new EventSource("/api/events/stream");
   ["state","control","approval","approval_resolved","tool","steer","tunnel"].forEach(name => {
     es.addEventListener(name, () => { refreshAll().catch(() => {}); });
+  });
+  es.addEventListener("chat", () => {
+    if(STATE.section === "chat"){ refreshChatIncremental(false); }
+    api("/api/state").then(st => { STATE.data = st; renderChrome(); }).catch(() => {});
   });
 }
 

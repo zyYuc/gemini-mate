@@ -7,7 +7,7 @@ Set-Location $Root
 $PyExe = if ($env:PYTHON_BIN) { $env:PYTHON_BIN } else { "python" }
 $InitFile = Join-Path $Root "core\__init__.py"
 $InitText = Get-Content -Raw -Encoding UTF8 $InitFile
-$Version = if ($InitText -match '__version__\s*=\s*"([^"]+)"') { $Matches[1] } else { "1.1.0" }
+$Version = if ($InitText -match '__version__\s*=\s*"([^"]+)"') { $Matches[1] } else { "1.2.0" }
 
 $BuildBase = Join-Path $Root "build\windows"
 $WorkDir = Join-Path $BuildBase "work"

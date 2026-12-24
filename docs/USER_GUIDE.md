@@ -30,7 +30,7 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 #### Option A: macOS Prebuilt Release (Recommended)
 
-1. Download `GeminiMate-v1.1.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.2.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Unzip and move `GeminiMate.app` to `~/Applications` or `/Applications`.
 3. **Use Finder’s first-open flow**: this project is not notarized with an Apple Developer ID, so macOS may say “cannot verify the developer” or “is damaged”. Control-click the app, choose **Open**, and confirm **Open**. This is macOS’s download security check, not proof that the archive is corrupt.
 4. If it is still blocked, open **System Settings → Privacy & Security**, find the blocked GeminiMate message, click **Open Anyway**, enter your login password, and confirm.
@@ -43,7 +43,7 @@ This guide walks Mac users and developers step-by-step through installing **Gemi
 
 #### Option B: Windows Prebuilt Release (Zero Python Required)
 
-1. Download `GeminiMate-v1.1.0-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it.
+1. Download `GeminiMate-v1.2.0-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it.
 2. Double-click `GeminiMate.exe`. If Windows SmartScreen prompts on first run (unsigned open-source build), click **More info → Run anyway**.
 3. The launcher starts `127.0.0.1:28890/mcp`, opens `http://127.0.0.1:8890/` in a standalone Edge/Chrome app window, and places quick controls in the Windows system tray.
 4. Note that macOS `sandbox-exec` is unavailable on Windows, so the sandbox toggles in **Permissions & Safety** are disabled and labeled `macOS only`; workspace scope, secret hiding, and approval modes continue protecting your machine.

@@ -24,6 +24,66 @@ from .storage import data_root
 
 MAX_RPC_BYTES = 2_000_000
 MAX_OAUTH_BYTES = 16_384
+SSE_KEEPALIVE_INTERVAL = 15.0
+
+
+def _is_long_poll_chat_call(message: dict[str, Any]) -> bool:
+    """判断是否为 agent_chat 长轮询调用（用于按需启用 SSE 心跳保活）。"""
+    if message.get("method") != "tools/call":
+        return False
+    params = message.get("params")
+    if not isinstance(params, dict):
+        return False
+    tool_name = str(params.get("name") or "")
+    args = params.get("arguments")
+    if not isinstance(args, dict):
+        return False
+    chat_args: dict[str, Any] | None = None
+    if tool_name in {"ext_tool_agent_chat", "agent_chat"}:
+        chat_args = args
+    elif tool_name == "extension_hub" and args.get("action") == "call":
+        hub_name = str(args.get("name") or "")
+        if hub_name in {"tool:agent_chat", "agent_chat"} and isinstance(args.get("arguments"), dict):
+            chat_args = args["arguments"]
+    if not chat_args:
+        return False
+    act = str(chat_args.get("action") or "").strip().lower()
+    wait_raw = chat_args.get("wait_seconds")
+    if act == "wait":
+        try:
+            return True if wait_raw is None else int(wait_raw) > 0
+        except (TypeError, ValueError):
+            return False
+    if act == "send":
+        try:
+            return wait_raw is not None and int(wait_raw) > 0
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _parse_json_or_sse_body(resp_headers: dict[str, str], body: bytes) -> dict[str, Any]:
+    """兼容解析普通 application/json 与 Streamable HTTP text/event-stream 响应。"""
+    ctype = str(resp_headers.get("content-type") or "").lower()
+    text = body.decode("utf-8", errors="replace")
+    if "text/event-stream" not in ctype:
+        return json.loads(text)
+    last_payload: dict[str, Any] | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("data:"):
+            data_str = line[5:].strip()
+            if not data_str:
+                continue
+            try:
+                parsed = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                last_payload = parsed
+    if last_payload is None:
+        raise json.JSONDecodeError("SSE 响应中未找到有效 JSON-RPC 数据", text, 0)
+    return last_payload
 
 
 class RequestBodyError(ValueError):
@@ -45,6 +105,7 @@ def _configure_utf8_stdio() -> None:
 def serve_stdio(service: GeminiMateService) -> None:
     _configure_utf8_stdio()
     write_lock = threading.Lock()
+    stdio_client_name = ""
 
     def _emit(payload: dict[str, Any] | None) -> None:
         if payload is None:
@@ -55,10 +116,13 @@ def serve_stdio(service: GeminiMateService) -> None:
             sys.stdout.flush()
 
     def _handle_one(msg: dict[str, Any]) -> None:
+        service.set_caller_context(client_name=stdio_client_name, session_id="stdio")
         try:
             resp = service.handle_jsonrpc(msg)
         except Exception as error:
             resp = service._error(msg.get("id"), -32603, str(error))
+        finally:
+            service.set_caller_context()
         _emit(resp)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="gm-stdio") as pool:
@@ -70,7 +134,12 @@ def serve_stdio(service: GeminiMateService) -> None:
                     _emit(service._error(None, -32600, "JSON-RPC 消息必须是对象"))
                     continue
                 method = message.get("method")
-                if method == "initialize" or (isinstance(method, str) and method.startswith("notifications/")):
+                if method == "initialize":
+                    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+                    cinfo = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
+                    stdio_client_name = str(cinfo.get("name") or "").strip()[:40]
+                    _emit(service.handle_jsonrpc(message))
+                elif isinstance(method, str) and method.startswith("notifications/"):
                     _emit(service.handle_jsonrpc(message))
                 else:
                     futures.append(pool.submit(_handle_one, message))
@@ -299,7 +368,7 @@ class StdioHttpBridge:
         if self._use_http:
             for attempt in range(2):
                 try:
-                    status, _, body = self._post_http(message)
+                    status, resp_headers, body = self._post_http(message, timeout=660.0)
                     if status == 202 or not body:
                         if method == "initialize":
                             self._ensure_sse_listener()
@@ -307,7 +376,7 @@ class StdioHttpBridge:
                     if status == 200:
                         if method == "initialize":
                             self._ensure_sse_listener()
-                        return json.loads(body.decode("utf-8"))
+                        return _parse_json_or_sse_body(resp_headers, body)
                     break
                 except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError) as error:
                     if _is_timeout_error(error):
@@ -396,6 +465,7 @@ def serve_stdio_bridge(
 
 def make_http_handler(service: GeminiMateService):
     sessions: set[str] = set()
+    session_clients: dict[str, str] = {}
     sessions_lock = threading.Lock()
 
     class MCPHandler(BaseHTTPRequestHandler):
@@ -534,7 +604,7 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.1.0",
+                "version": "1.2.0",
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,
@@ -636,6 +706,7 @@ def make_http_handler(service: GeminiMateService):
             if session_id:
                 with sessions_lock:
                     sessions.discard(session_id)
+                    session_clients.pop(session_id, None)
             self.send_response(204)
             self.end_headers()
 
@@ -730,8 +801,58 @@ def make_http_handler(service: GeminiMateService):
                     self._send_json(400, service._error(None, -32600, "JSON-RPC 消息必须是对象"))
                     return
                 if message.get("method") == "tools/call":
+                    accept_hdr = str(self.headers.get("Accept") or "").lower()
+                    use_sse_stream = ("text/event-stream" in accept_hdr) and _is_long_poll_chat_call(message)
                     cancel_event = threading.Event()
                     done_event = threading.Event()
+                    sid = (self.headers.get("Mcp-Session-Id") or "").strip()
+                    with sessions_lock:
+                        cname = session_clients.get(sid, "")
+
+                    if use_sse_stream:
+                        result_box: dict[str, Any] = {}
+
+                        def _run_tool() -> None:
+                            service.guard.set_request_cancel_event(cancel_event)
+                            service.set_caller_context(client_name=cname, session_id=sid)
+                            try:
+                                result_box["response"] = service.handle_jsonrpc(message)
+                            except Exception as exc:
+                                result_box["response"] = service._error(message.get("id"), -32603, str(exc))
+                            finally:
+                                service.set_caller_context()
+                                service.guard.set_request_cancel_event(None)
+                                done_event.set()
+
+                        worker = threading.Thread(target=_run_tool, name="gm-sse-tool", daemon=True)
+                        worker.start()
+
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.send_header("Connection", "close")
+                        self.send_header("X-Accel-Buffering", "no")
+                        if sid:
+                            self.send_header("Mcp-Session-Id", sid)
+                        self.end_headers()
+                        try:
+                            # 立即发一帧注释头，防止代理/隧道缓冲首字节超时
+                            self.wfile.write(b": connected\n\n")
+                            self.wfile.flush()
+                            while not done_event.wait(SSE_KEEPALIVE_INTERVAL):
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                            resp_obj = result_box.get("response")
+                            if resp_obj is not None:
+                                payload = json.dumps(resp_obj, ensure_ascii=False).encode("utf-8")
+                                self.wfile.write(b"event: message\ndata: " + payload + b"\n\n")
+                                self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            cancel_event.set()
+                        finally:
+                            worker.join(timeout=2.0)
+                        return
+
                     conn = getattr(self, "connection", None)
                     has_sock = False
                     if conn is not None and callable(getattr(conn, "fileno", None)):
@@ -763,10 +884,12 @@ def make_http_handler(service: GeminiMateService):
                         watcher = threading.Thread(target=_watch_disconnect, name="gm-http-disconnect-watch", daemon=True)
                         watcher.start()
                     service.guard.set_request_cancel_event(cancel_event)
+                    service.set_caller_context(client_name=cname, session_id=sid)
                     try:
                         response = service.handle_jsonrpc(message)
                     finally:
                         done_event.set()
+                        service.set_caller_context()
                         service.guard.set_request_cancel_event(None)
                         if watcher is not None:
                             watcher.join(timeout=0.5)
@@ -778,8 +901,17 @@ def make_http_handler(service: GeminiMateService):
             headers: dict[str, str] = {}
             if message.get("method") == "initialize" and response is not None and "result" in response:
                 session_id = secrets.token_urlsafe(18)
+                params = message.get("params") if isinstance(message.get("params"), dict) else {}
+                cinfo = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
+                cname = str(cinfo.get("name") or "").strip()[:40]
+                if not cname:
+                    ua = str(self.headers.get("User-Agent") or "").strip()
+                    if ua and not ua.lower().startswith(("python-urllib", "curl/", "mozilla/")):
+                        cname = ua.split("/", 1)[0].strip()[:40]
                 with sessions_lock:
                     sessions.add(session_id)
+                    if cname:
+                        session_clients[session_id] = cname
                 headers["Mcp-Session-Id"] = session_id
             elif self.headers.get("Mcp-Session-Id"):
                 headers["Mcp-Session-Id"] = self.headers.get("Mcp-Session-Id")

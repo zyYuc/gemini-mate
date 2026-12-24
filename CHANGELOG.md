@@ -5,17 +5,23 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
-## [Unreleased]
+## [v1.2.0] - 2026-12-24
 
 ### Added & Improved / 新增与改进
+- **Liquid Glass Console Frontend (`ui/glass_dist`)**: Added optional bundled Liquid Glass web console UI served when `theme` is set to `liquid-glass` (with `?classic=1` fallback to the classic dashboard), packaged automatically in both macOS and Windows builds.
+  新增可选的「液态玻璃（`liquid-glass`）」现代前端控制台静态包（`ui/glass_dist`），切换对应主题后自动加载（支持 `?classic=1` 临时切回经典界面），并已纳入 macOS 与 Windows 双平台打包。
+- **Multi-Agent Live Chatroom (`tool:agent_chat`)**: Added `core/agent_chat.py` and a real-time **Agent Chat** console tab (desktop & magnetic dock) with rounded chat bubbles, brand/hash avatars, source client badges, live listening indicators, quote replies, room switching, one-click invite prompt copy, and direct host interjection. Supports bash-free long-polling (`send` / `wait` / `read` / `rooms` / `clear`) with instant wake-up across connected web and desktop MCP clients.
+  新增原生多 Agent 实时群聊桥接工具 `tool:agent_chat`（`core/agent_chat.py`）与控制台「Agent 群聊」页签（适配桌面完整态与 `460pt` 磁吸伴侣态）：支持清爽圆角聊天气泡、品牌/哈希专属头像、来源客户端标识、在线「等待接话」呼吸绿点、引用回复、多房间切换、一键复制进群口令与主持人底部直接插话；内置免 `bash` 长轮询（`send` / `wait` / `read` / `rooms` / `clear`），消息到达 0ms 唤醒等待中的其他 Agent。
 - **Beginner-friendly macOS installation guidance**: Added Finder **Control-click → Open**, **System Settings → Privacy & Security → Open Anyway**, and a narrowly scoped Terminal fallback for the current non-notarized macOS package.
   补充 macOS 新手安装路径：优先使用 Finder「按住 Control 点击 → 打开」、系统设置「隐私与安全性 → 仍要打开」，终端命令仅作为最后兜底，且只移除应用自身的隔离标记。
+- **Optional Pi Subagent Tool (`subagent`)**: Added `core/subagent.py`, an opt-in top-level `subagent` MCP tool (`run` / `status` / `list` / `get` / `cancel`), and a configuration card under **Tools**. Runs local Pi CLI with `--no-session --no-mcp --no-extensions --no-approve`, defaults to read-only tools (`read,grep,find,ls`), gates `readwrite` behind an explicit console switch plus Guard approval, redacts credentials from returned output, enforces concurrency and timeout limits, and supports background jobs plus cancellation.
+  新增可选的 Pi 子代理顶层工具 `subagent`（默认关闭，开启后在「工具」页管理）：通过 `--no-session --no-mcp --no-extensions --no-approve` 防止递归调用，默认只读工具（`read,grep,find,ls`），写入模式须手动开启并过审批闸门；支持凭据脱敏、并发与超时上限、后台任务查询与取消。
 - **Background Jobs & Responsive MCP**: Added background `bash` jobs with status, output, and termination controls; capped synchronous local and SSH calls at `240s`; kept `stdio` requests responsive during slow tools and stopped subprocesses when HTTP clients disconnect.
   新增后台 `bash` 任务的状态查询、输出读取与终止能力；将本机命令和 SSH 同步等待上限收紧至 `240` 秒；慢工具执行期间仍可响应 `stdio` 请求，并在 HTTP 客户端断开时中止对应子进程。
 - **SSH Failover & Reachability**: Added optional fallback hosts and `wait_reachable`; retry commands only after clear SSH connection failures to avoid repeating timed-out or ambiguous operations; preserve both head and tail when folding long output.
   新增 SSH 备用地址与 `wait_reachable` 等待能力；仅在明确的 SSH 连接故障时切换，避免因超时或结果不明而重复执行命令；长输出折叠时保留开头与结尾。
-- **Validation**: All 81 unit tests, temporary macOS app packaging checks, and privacy scans pass.
-  81 项单元测试、临时 macOS 应用打包校验与隐私扫描全部通过。
+- **Validation**: All 95 unit tests, temporary macOS app packaging checks, and privacy scans pass.
+  95 项单元测试、临时 macOS 应用打包校验与隐私扫描全部通过。
 
 ---
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
 import time
 from typing import Any
 
+from .agent_chat import AgentChatManager
 from .auth_gateway import AuthGateway
 from .builtin_extensions import BUILTIN_CATEGORIES, BuiltinExtensions
 from .events import EventBus
@@ -17,6 +19,7 @@ from .platform_compat import IS_WINDOWS, sandbox_supported
 from .remote_ssh import RemoteSshManager
 from .skills_ext import ExternalMcpManager, SkillsManager
 from .storage import load_config
+from .subagent import THINKING_LEVELS, SubagentManager
 from .time_machine import TimeMachine
 from .tools_core import CoreTools
 from .tools_hub import ExtensionHub
@@ -283,6 +286,30 @@ REMOTE_SSH_INPUT_SCHEMA: dict[str, Any] = {
     "required": ["action"],
 }
 
+SUBAGENT_INPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["run", "status", "list", "get", "cancel"],
+            "description": "run 调度本机 Pi 子代理执行任务、status 查看后端与配置状态、list 列出近期任务、get 查询任务状态与结果、cancel 终止运行中的任务。",
+        },
+        "task": {"type": "string", "description": "action=run 时必填：交给 Pi 子代理的具体任务说明（1-20000 字符）。"},
+        "job_id": {"type": "string", "description": "action=get 或 cancel 时必填：子代理任务 ID。"},
+        "mode": {
+            "type": "string",
+            "enum": ["readonly", "readwrite"],
+            "description": "运行权限：readonly（默认，仅 read/grep/find/ls）或 readwrite（需用户在控制台开启允许写入并经过审批闸门）。",
+        },
+        "background": {"type": "boolean", "description": "设为 true 时后台启动并立即返回 job_id，适合超过 3-4 分钟的子任务。"},
+        "timeout": {"type": "integer", "minimum": 10, "maximum": 1800, "description": "超时秒数；同步模式最高 240 秒，后台模式最高 1800 秒。"},
+        "model": {"type": "string", "description": "可选：覆盖 Pi 模型标识，如 provider/model；留空使用默认配置。"},
+        "thinking": {"type": "string", "enum": list(THINKING_LEVELS), "description": "可选：覆盖 Pi 思考强度。"},
+        "cwd": {"type": "string", "description": "可选：授权工作区内的相对子目录或 @别名目录，默认为主工作区根目录。"},
+    },
+    "required": ["action"],
+}
+
 _SERVER_TOOL_RULES: dict[str, dict[str, Any]] = {
     "extension_hub": {
         "allOf": [{
@@ -314,6 +341,18 @@ _SERVER_TOOL_RULES: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "subagent": {
+        "allOf": [
+            {
+                "if": {"properties": {"action": {"const": "run"}}},
+                "then": {"required": ["task"]},
+            },
+            {
+                "if": {"properties": {"action": {"enum": ["get", "cancel"]}}},
+                "then": {"required": ["job_id"]},
+            },
+        ],
+    },
 }
 
 STATIC_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
@@ -324,6 +363,7 @@ STATIC_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "skills": {**SKILLS_INPUT_SCHEMA, **_SERVER_TOOL_RULES["skills"]},
     "external_mcp": {**EXTERNAL_MCP_INPUT_SCHEMA, **_SERVER_TOOL_RULES["external_mcp"]},
     "remote_ssh": {**REMOTE_SSH_INPUT_SCHEMA, **_SERVER_TOOL_RULES["remote_ssh"]},
+    "subagent": {**SUBAGENT_INPUT_SCHEMA, **_SERVER_TOOL_RULES["subagent"]},
 }
 
 
@@ -341,22 +381,50 @@ class GeminiMateService:
         self.skills = SkillsManager()
         self.mcps = ExternalMcpManager(reserved_ports={8890, 28890, mcp_port, console_port})
         self.remote = RemoteSshManager(self.guard)
-        self.builtins = BuiltinExtensions(self.workspace, self.guard, self.ledger, self.time_machine, self.tools)
+        self.subagent = SubagentManager(self.workspace, self.guard, self.ledger)
+        self._caller_ctx = threading.local()
+        self._last_stdio_client = ""
+        self.chat = AgentChatManager(self.guard, self.ledger, self.events)
+        self.builtins = BuiltinExtensions(
+            self.workspace,
+            self.guard,
+            self.ledger,
+            self.time_machine,
+            self.tools,
+            chat=self.chat,
+            caller_context_getter=self.get_caller_context,
+        )
         self.extension_hub = ExtensionHub(self.workspace, self.guard, self.ledger, self.remote, builtins=self.builtins)
         self.mcp_port = mcp_port
         self.console_port = console_port
         self.started_at = time.time()
         self._turn_lock = threading.Lock()
-        self._turn_calls = 0
-        self._turn_reads = 0
-        self._last_call_at = 0.0
-        self._turn_mid_warned = False
+        self._turn_states: dict[str, dict[str, Any]] = {}
 
     def shutdown(self) -> None:
         self.guard.interrupt_running()
         self.tunnel.stop()
         for client in list(self.mcps.clients.values()):
             client.close()
+
+    def set_caller_context(self, client_name: str = "", session_id: str = "") -> None:
+        clean_client = str(client_name or "").strip()[:40]
+        raw_sid = str(session_id or "").strip()
+        if raw_sid == "stdio":
+            tag = "stdio"
+        elif raw_sid:
+            tag = hashlib.sha256(raw_sid.encode("utf-8")).hexdigest()[:6]
+        else:
+            tag = ""
+        self._caller_ctx.info = {"client": clean_client, "session_tag": tag} if (clean_client or tag) else {}
+
+    def get_caller_context(self) -> dict[str, str]:
+        info = getattr(self._caller_ctx, "info", None)
+        if isinstance(info, dict) and info:
+            return dict(info)
+        if self._last_stdio_client:
+            return {"client": self._last_stdio_client, "session_tag": ""}
+        return {}
 
     def _catalog_mode(self, config: dict[str, Any]) -> str:
         raw = str(config.get("extensions", {}).get("catalog_mode") or "compact").strip().lower()
@@ -485,8 +553,13 @@ class GeminiMateService:
         if enabled_hosts:
             aliases = ", ".join(str(item["alias"]) for item in enabled_hosts[:8])
             ssh_part = f"；远程主机（{aliases}）请优先使用顶层 remote_ssh 工具直连执行"
+        sub_part = ""
+        sub_cfg = cfg.get("subagent") if isinstance(cfg.get("subagent"), dict) else {}
+        if sub_cfg.get("enabled"):
+            sub_mode = "支持只读与审批后写入" if sub_cfg.get("allow_write") else "当前仅只读"
+            sub_part = f"；可将独立调研、审阅或子任务交给顶层 subagent（Pi 后端，{sub_mode}）执行并回收结论"
         return (
-            f"当前权限：{ws_part}，{sec_part}，{bash_part}{ssh_part}。"
+            f"当前权限：{ws_part}，{sec_part}，{bash_part}{ssh_part}{sub_part}。"
             "连跑与省步契约（客户端单轮上限约 100 步）："
             "1) 未遇真实报错、安全拦截或需用户拍板的歧义时，请在同一轮内连续推进直至任务完成，严禁每做完子步骤就停下反问「是否继续」；"
             "2) 读多处片段优先用 extension_hub 调用 tool:read_batch（单次最多 12 段）或 tool:search_text / tool:code_outline / tool:read_symbol，"
@@ -515,6 +588,24 @@ class GeminiMateService:
             "annotations": annotations,
         }
 
+    def _subagent_tool_definition(self, config: dict[str, Any]) -> dict[str, Any] | None:
+        sub_cfg = config.get("subagent") if isinstance(config.get("subagent"), dict) else {}
+        if not sub_cfg.get("enabled"):
+            return None
+        allow_write = bool(sub_cfg.get("allow_write", False))
+        mode_hint = "默认 readonly，开启写入开关后可通过 mode='readwrite' 修改并经过审批闸门" if allow_write else "当前仅允许 readonly（read/grep/find/ls，禁 edit/write/bash）"
+        base_desc = (
+            f"将独立子任务委派给本机 Pi 子代理执行并回传结果（--no-session --no-mcp 防递归；{mode_hint}）。"
+            "超过 3-4 分钟的任务请传 background=true，再通过 action='get' 查询结果或 action='cancel' 取消。"
+        )
+        annotations = _rw_annotations("Pi 子代理（可写）", destructive=False) if allow_write else _ro_annotations("Pi 子代理（只读）")
+        return {
+            "name": "subagent",
+            "description": base_desc,
+            "inputSchema": _public_input_schema(SUBAGENT_INPUT_SCHEMA),
+            "annotations": annotations,
+        }
+
     def permissions_preview(self) -> dict[str, Any]:
         config = load_config()
         defs = {item["name"]: item["description"] for item in self.tool_definitions()}
@@ -522,7 +613,7 @@ class GeminiMateService:
             "instructions": self._build_instructions(config),
             "tools": {
                 key: defs[key]
-                for key in ("read", "write", "edit", "bash", "remote_ssh")
+                for key in ("read", "write", "edit", "bash", "remote_ssh", "subagent")
                 if key in defs
             },
         }
@@ -545,6 +636,9 @@ class GeminiMateService:
         remote_def = self._remote_ssh_tool_definition(config)
         if remote_def is not None:
             definitions.append(remote_def)
+        subagent_def = self._subagent_tool_definition(config)
+        if subagent_def is not None:
+            definitions.append(subagent_def)
         skills_def = self._skills_tool_definition(config)
         if skills_def is not None:
             definitions.append(skills_def)
@@ -680,6 +774,29 @@ class GeminiMateService:
             return result
         raise ValueError("remote_ssh 的 action 仅支持 list、run、test 或 wait_reachable")
 
+    def _call_subagent(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        action = str(arguments.get("action") or "status").strip().lower()
+        if action == "status":
+            return self.subagent.status()
+        if action == "list":
+            return self.subagent.list_jobs()
+        if action == "get":
+            return self.subagent.get_job(str(arguments.get("job_id") or ""))
+        if action == "cancel":
+            return self.subagent.cancel_job(str(arguments.get("job_id") or ""))
+        if action == "run":
+            timeout_val = int(arguments["timeout"]) if arguments.get("timeout") is not None else None
+            return self.subagent.run_task(
+                str(arguments.get("task") or ""),
+                mode=str(arguments.get("mode") or "readonly"),
+                background=bool(arguments.get("background", False)),
+                timeout=timeout_val,
+                model=str(arguments["model"]) if arguments.get("model") is not None else None,
+                thinking=str(arguments["thinking"]) if arguments.get("thinking") is not None else None,
+                cwd=str(arguments["cwd"]) if arguments.get("cwd") is not None else None,
+            )
+        raise ValueError("subagent 的 action 仅支持 run、status、list、get 或 cancel")
+
     def _validate_tool_arguments(self, tool_name: str, arguments: dict[str, Any]) -> None:
         schema = STATIC_TOOL_SCHEMAS.get(tool_name)
         if schema is None and self.extension_hub is not None:
@@ -698,7 +815,27 @@ class GeminiMateService:
         if name == "bash":
             return str(arguments.get("command") or "")[:300]
         if name == "extension_hub":
-            return str(arguments.get("name") or arguments.get("action") or "")[:300]
+            hub_name = str(arguments.get("name") or "")
+            if "agent_chat" in hub_name:
+                nested = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
+                room = str(nested.get("room") or "general").strip()
+                sender = str(nested.get("sender") or "").strip()
+                msg = " ".join(str(nested.get("message") or "").split())
+                act = str(nested.get("action") or "").strip()
+                label = f"agent_chat [{room}]"
+                if sender:
+                    label += f" {sender}"
+                return f"{label}: {msg}"[:300] if msg else f"{label} ({act or 'read'})"[:300]
+            return str(hub_name or arguments.get("action") or "")[:300]
+        if name in {"ext_tool_agent_chat", "agent_chat"}:
+            room = str(arguments.get("room") or "general").strip()
+            sender = str(arguments.get("sender") or "").strip()
+            msg = " ".join(str(arguments.get("message") or "").split())
+            act = str(arguments.get("action") or "").strip()
+            label = f"agent_chat [{room}]"
+            if sender:
+                label += f" {sender}"
+            return f"{label}: {msg}"[:300] if msg else f"{label} ({act or 'read'})"[:300]
         if name == "skills":
             return str(arguments.get("name") or arguments.get("query") or arguments.get("action") or "")[:300]
         if name == "external_mcp":
@@ -713,24 +850,77 @@ class GeminiMateService:
             if host and cmd:
                 return f"{host}: {cmd}"[:300]
             return str(host or arguments.get("action") or "")[:300]
+        if name == "subagent":
+            action = str(arguments.get("action") or "").strip()
+            task = " ".join(str(arguments.get("task") or "").split())
+            job_id = str(arguments.get("job_id") or "").strip()
+            if task:
+                return f"{action}: {task}"[:300]
+            return f"{action}: {job_id}"[:300] if job_id else action[:300]
         return str(arguments.get("path") or arguments.get("command") or arguments.get("name") or "")[:300]
 
-    def _next_turn_counters(self, tool_name: str) -> tuple[int, int, bool]:
+    @staticmethod
+    def _is_chat_tool_call(name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+        if name in {"ext_tool_agent_chat", "agent_chat"}:
+            return True, str(arguments.get("action") or "read").strip().lower()
+        if name == "extension_hub" and str(arguments.get("action") or "").strip().lower() == "call":
+            hub_name = str(arguments.get("name") or "").strip()
+            if hub_name in {"tool:agent_chat", "agent_chat"}:
+                nested = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
+                return True, str(nested.get("action") or "read").strip().lower()
+        return False, ""
+
+    def _turn_session_key(self, name: str, arguments: dict[str, Any]) -> str:
+        ctx = self.get_caller_context()
+        session_tag = str(ctx.get("session_tag") or "").strip()
+        client = str(ctx.get("client") or "").strip()
+        is_chat, _ = self._is_chat_tool_call(name, arguments)
+        if is_chat:
+            nested = arguments.get("arguments") if (name == "extension_hub" and isinstance(arguments.get("arguments"), dict)) else arguments
+            room = str(nested.get("room") or "general").strip() or "general"
+            member = str(nested.get("agent_id") or nested.get("sender") or "").strip().lower()
+            if member:
+                return f"chat:{room}:{member}"
+        if session_tag:
+            resolved = self.chat.resolve_session_member(session_tag)
+            if resolved is not None:
+                room, member_id = resolved
+                return f"chat:{room}:{member_id}"
+            return f"sid:{session_tag}"
+        if client:
+            return f"client:{client.lower()}"
+        return "default"
+
+    def _next_turn_counters(self, session_key: str, tool_name: str, *, is_chat_wait: bool) -> tuple[int, int, bool]:
+        if is_chat_wait:
+            return 0, 0, False
         now = time.monotonic()
         with self._turn_lock:
-            if self._last_call_at <= 0.0 or (now - self._last_call_at) > 45.0:
-                self._turn_calls = 1
-                self._turn_reads = 1 if tool_name == "read" else 0
-                self._turn_mid_warned = False
+            stale_keys = [
+                key for key, st in self._turn_states.items()
+                if key != session_key and (now - float(st.get("last_at") or 0.0)) > 1800.0
+            ]
+            for key in stale_keys:
+                self._turn_states.pop(key, None)
+            st = self._turn_states.get(session_key)
+            if st is None or float(st.get("last_at") or 0.0) <= 0.0 or (now - float(st["last_at"])) > 45.0:
+                st = {
+                    "calls": 1,
+                    "reads": 1 if tool_name == "read" else 0,
+                    "last_at": now,
+                    "mid_warned": False,
+                }
+                self._turn_states[session_key] = st
             else:
-                self._turn_calls += 1
+                st["calls"] = int(st.get("calls") or 0) + 1
                 if tool_name == "read":
-                    self._turn_reads += 1
+                    st["reads"] = int(st.get("reads") or 0) + 1
+                st["last_at"] = now
             emit_mid_warn = False
-            if not self._turn_mid_warned and (self._turn_calls >= 50 or self._turn_reads >= 8):
-                self._turn_mid_warned = True
+            if not st.get("mid_warned") and (st["calls"] >= 50 or st["reads"] >= 8):
+                st["mid_warned"] = True
                 emit_mid_warn = True
-            return self._turn_calls, self._turn_reads, emit_mid_warn
+            return int(st["calls"]), int(st["reads"]), emit_mid_warn
 
     @staticmethod
     def _build_execution_hint(
@@ -741,6 +931,8 @@ class GeminiMateService:
         read_n: int,
         emit_mid_warn: bool,
     ) -> str | None:
+        if step_n <= 0:
+            return None
         if step_n >= 85:
             return (
                 f"【步数预警 · 本轮已用 {step_n}/~100 步】即将到达客户端单轮工具调用上限！"
@@ -774,12 +966,24 @@ class GeminiMateService:
         return None
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        step_n, read_n, emit_mid_warn = self._next_turn_counters(name)
-        self.guard.begin_run(name, self._summarize_tool_target(name, arguments))
+        is_chat, chat_action = self._is_chat_tool_call(name, arguments)
+        is_chat_wait = is_chat and chat_action == "wait"
+        session_key = self._turn_session_key(name, arguments)
+        step_n, read_n, emit_mid_warn = self._next_turn_counters(session_key, name, is_chat_wait=is_chat_wait)
+        target_summary = self._summarize_tool_target(name, arguments)
+        caller_ctx = self.get_caller_context()
+        caller_tag = str(caller_ctx.get("session_tag") or "").strip()
+        caller_client = str(caller_ctx.get("client") or "").strip()
+        if not is_chat and caller_tag:
+            try:
+                self.chat.mark_session_working(caller_tag, f"{name}: {target_summary[:48]}", client=caller_client)
+            except Exception:
+                pass
+        self.guard.begin_run(name, target_summary)
         try:
             config = load_config()
             enabled = config.get("tool_settings", {}).get("enabled", {})
-            if name not in {"read", "extension_hub", "skills", "external_mcp", "remote_ssh"} and not enabled.get(name, True):
+            if name not in {"read", "extension_hub", "skills", "external_mcp", "remote_ssh", "subagent"} and not enabled.get(name, True):
                 raise PermissionError(f"工具 {name} 已在设置中关闭")
             if name == "read":
                 result = self.tools.read(**arguments)
@@ -795,6 +999,8 @@ class GeminiMateService:
                 result = self.extension_hub.call(arguments)
             elif name == "remote_ssh":
                 result = self._call_remote_ssh(arguments)
+            elif name == "subagent":
+                result = self._call_subagent(arguments)
             elif name == "skills":
                 result = self._call_skills(arguments)
             elif name == "external_mcp":
@@ -815,6 +1021,13 @@ class GeminiMateService:
             if steers:
                 result["user_instructions"] = steers
             if isinstance(result, dict):
+                if not is_chat and caller_tag:
+                    try:
+                        notices = self.chat.pop_work_notices(caller_tag, client=caller_client)
+                        if notices:
+                            result["chat_notices"] = notices
+                    except Exception:
+                        pass
                 exec_hint = self._build_execution_hint(name, arguments, result, step_n, read_n, emit_mid_warn)
                 if exec_hint:
                     result["execution_hint"] = exec_hint
@@ -822,8 +1035,16 @@ class GeminiMateService:
             self.events.publish({"type": "tool", "tool": name, "result": pub_result})
             return result
         finally:
+            now_mono = time.monotonic()
             with self._turn_lock:
-                self._last_call_at = time.monotonic()
+                keys_to_touch = {session_key}
+                if is_chat_wait and caller_tag:
+                    keys_to_touch.add(f"sid:{caller_tag}")
+                for key in keys_to_touch:
+                    st = self._turn_states.get(key)
+                    if st is not None:
+                        # 即使是纯 wait 心跳，也顺延已有会话的 last_at，防止 50s 轮询把真实步数清零
+                        st["last_at"] = now_mono
             self.guard.end_run()
 
     def handle_jsonrpc(self, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -841,10 +1062,14 @@ class GeminiMateService:
                 version = params.get("protocolVersion", "2025-03-26")
                 if version not in {"2025-03-26", "2025-06-18", "2025-11-25"}:
                     version = "2025-11-25"
+                client_info = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
+                client_name = str(client_info.get("name") or "").strip()[:40]
+                if client_name and not getattr(self._caller_ctx, "info", None):
+                    self._last_stdio_client = client_name
                 result = {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "GeminiMate", "version": "1.1.0"},
+                    "serverInfo": {"name": "GeminiMate", "version": "1.2.0"},
                     "instructions": self._build_instructions(),
                 }
             elif method == "notifications/initialized" or method.startswith("notifications/"):
@@ -881,7 +1106,7 @@ class GeminiMateService:
                 mcp_content = value.pop("_mcp_content", None) if isinstance(value, dict) else None
                 if isinstance(mcp_content, list) and mcp_content:
                     content_blocks = list(mcp_content)
-                    extra = {key: value[key] for key in ("project_rules", "user_instructions", "execution_hint") if key in value}
+                    extra = {key: value[key] for key in ("project_rules", "user_instructions", "execution_hint", "chat_notices") if key in value}
                     if extra:
                         content_blocks.append({"type": "text", "text": json.dumps(extra, ensure_ascii=False)})
                 else:

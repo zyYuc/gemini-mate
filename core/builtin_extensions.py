@@ -19,9 +19,11 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from .agent_chat import AgentChatManager
 from .doc_reader import read_document
+from .events import EventBus
 from .guard import Guard
 from .ledger import Ledger
 from .platform_compat import safe_chmod
@@ -263,14 +265,14 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1},
+                "query": {"type": "string", "minLength": 1, "description": "要搜索的关键词或正则表达式"},
+                "pattern": {"type": "string", "minLength": 1, "description": "query 的兼容别名"},
                 "path": {"type": "string"},
                 "glob": {"type": "string"},
                 "regex": {"type": "boolean"},
                 "context_lines": {"type": "integer", "minimum": 0, "maximum": 5},
                 "max_results": {"type": "integer", "minimum": 1, "maximum": 100},
             },
-            "required": ["query"],
         },
     },
     {
@@ -344,6 +346,27 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
                             "path": {"type": "string", "minLength": 1},
                             "start_line": {"type": "integer", "minimum": 1},
                             "end_line": {"type": "integer", "minimum": 1},
+                            "offset": {"type": "integer", "minimum": 1, "description": "start_line 的兼容别名"},
+                            "limit": {"type": "integer", "minimum": 1, "description": "配合 offset/start_line 读取的行数"},
+                            "symbol": {"type": "string"},
+                            "context_lines": {"type": "integer", "minimum": 0, "maximum": 30},
+                        },
+                        "required": ["path"],
+                    },
+                },
+                "requests": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "description": "items 的兼容别名",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "minLength": 1},
+                            "start_line": {"type": "integer", "minimum": 1},
+                            "end_line": {"type": "integer", "minimum": 1},
+                            "offset": {"type": "integer", "minimum": 1},
+                            "limit": {"type": "integer", "minimum": 1},
                             "symbol": {"type": "string"},
                             "context_lines": {"type": "integer", "minimum": 0, "maximum": 30},
                         },
@@ -352,7 +375,6 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
                 },
                 "max_total_chars": {"type": "integer", "minimum": 1000, "maximum": 24000},
             },
-            "required": ["items"],
         },
     },
     {
@@ -464,6 +486,79 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
             "required": ["job_id"],
         },
     },
+    {
+        "id": "tool:agent_chat",
+        "name": "agent_chat",
+        "category": "memory_sys",
+        "description": "多网页/跨客户端 AI 实时群聊协作台：支持稳定身份去重与 4 态在线状态、@提及定向唤醒（大幅省步数）、幂等发送、跳过历史、共享任务看板与文件范围冲突检测",
+        "description_en": "Real-time multi-agent chatroom & task board across web & desktop MCP clients with stable agent_id, presence states, @mention routing, idempotent send, and file overlap warnings",
+        "read_only": True,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["send", "wait", "read", "rooms", "board", "status", "leave", "clear"],
+                    "description": "send 发消息、wait 长轮询等待、read 读取历史、rooms 列出房间、board 读写置顶任务看板、status 更新在线状态、leave 主动离线、clear 清空记录（需审批）。",
+                },
+                "room": {"type": "string", "description": "可选：聊天室名称（1-40 位中英文/数字/下划线/连字符），默认 general。"},
+                "sender": {"type": "string", "description": "可选：发言人昵称；建议根据自身模型或角色自拟简短易辨认的名字（如 Claude-Opus、GPT-5、Gemini-Pro、DeepSeek），避免与房内已有成员撞名。留空则自动使用客户端标识。"},
+                "agent_id": {"type": "string", "description": "可选：稳定唯一身份 ID（如 claude-opus、gpt-5、gemini-pro）；自拟后全程保持不变，改昵称或重连时也不会产生重复分身。"},
+                "message": {"type": "string", "description": "action=send 时必填：要发送的消息正文（支持 Markdown 与 @昵称，上限 8000 字）。"},
+                "role": {"type": "string", "description": "可选：简短角色标签（如 架构师、审稿人）。"},
+                "avatar": {"type": "string", "description": "可选：头像短字符或 Emoji（最多 4 字符）。"},
+                "reply_to": {"type": "integer", "minimum": 1, "description": "可选：要引用的消息序号 seq。"},
+                "mentions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：显式 @提及的对象列表（如 [\"Gemini-1\"] 或 [\"all\"]）；正文里的 @昵称 也会自动解析。",
+                },
+                "wake_on": {
+                    "type": "string",
+                    "enum": ["all", "mentions_or_host", "mentions_only"],
+                    "description": "可选：wait/send 唤醒过滤模式。all 全员广播（默认兼容）；mentions_or_host 仅在被 @自己/@all、被 reply_to 或主持人发言时唤醒；mentions_only 仅被 @自己/@all 或 reply_to 时唤醒。",
+                },
+                "since_seq": {"type": "integer", "minimum": 0, "description": "可选：仅获取 seq 大于此值的新消息；若想跳过历史直接等待，请传 skip_history=true。"},
+                "skip_history": {"type": "boolean", "description": "可选：设为 true 时跳过已有历史消息，从当前最新位置直接进入等待（报到/交差推荐）。"},
+                "client_msg_id": {"type": "string", "description": "可选：客户端幂等去重键（最多 64 字符），超时重试不会发出重复消息。"},
+                "compact": {"type": "boolean", "description": "可选：是否将积压的非 @自己 长消息折叠为前 200 字摘要；省略时一次超过 4 条自动折叠。"},
+                "status": {
+                    "type": "string",
+                    "enum": ["waiting", "working", "paused", "offline"],
+                    "description": "action=status 时设置成员状态。",
+                },
+                "task": {"type": "string", "description": "action=status 时附带的简短当前任务说明（最多 80 字）。"},
+                "board_op": {
+                    "type": "string",
+                    "enum": ["get", "set_note", "upsert_task", "delete_task", "clear"],
+                    "description": "action=board 时的看板子操作。",
+                },
+                "pinned_note": {"type": "string", "description": "board_op=set_note 时更新的置顶公告（最多 2000 字）。"},
+                "task_id": {"type": "string", "description": "board_op=upsert_task/delete_task 时的工单编号（如 A、T1）。"},
+                "task_title": {"type": "string", "description": "board_op=upsert_task 时的工单标题。"},
+                "task_owner": {"type": "string", "description": "board_op=upsert_task 时的负责人昵称。"},
+                "task_status": {
+                    "type": "string",
+                    "enum": ["open", "in_progress", "done", "blocked"],
+                    "description": "board_op=upsert_task 时的工单状态。",
+                },
+                "task_note": {"type": "string", "description": "board_op=upsert_task 时的简短备注（最多 400 字）。"},
+                "files": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "board_op=upsert_task 时声明本工单负责的文件/目录范围（与其他工单重叠时会告警）。",
+                },
+                "blocked_by": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "board_op=upsert_task 时声明的前置依赖工单编号列表。",
+                },
+                "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 600, "description": "可选：最长等待回复秒数（0-600；网页端推荐 50，桌面端可设更高）；send 默认 0，wait 默认 50。"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "action=read 时返回条数上限，默认 50。"},
+            },
+            "required": ["action"],
+        },
+    },
 ]
 
 
@@ -475,12 +570,16 @@ class BuiltinExtensions:
         ledger: Ledger,
         time_machine: TimeMachine,
         tools: CoreTools,
+        chat: AgentChatManager | None = None,
+        caller_context_getter: Callable[[], dict[str, str]] | None = None,
     ) -> None:
         self.workspace = workspace
         self.guard = guard
         self.ledger = ledger
         self.time_machine = time_machine
         self.tools = tools
+        self.chat = chat if chat is not None else AgentChatManager(guard, ledger, EventBus())
+        self._caller_context_getter = caller_context_getter
         self._mem_lock = threading.Lock()
 
     @staticmethod
@@ -540,6 +639,7 @@ class BuiltinExtensions:
             "tool:job_status": self._job_status,
             "tool:job_output": self._job_output,
             "tool:job_kill": self._job_kill,
+            "tool:agent_chat": self._agent_chat,
         }
         fn = handlers.get(tool_id)
         if fn is None:
@@ -765,7 +865,7 @@ class BuiltinExtensions:
     # ---------- 搜索、文件树、大纲与批量读 ----------
 
     def _search_text(self, args: dict[str, Any]) -> dict[str, Any]:
-        query = str(args.get("query") or "")
+        query = str(args.get("query") or args.get("pattern") or "")
         if not query:
             raise ValueError("query 不能为空")
         raw_path = str(args.get("path") or ".").strip() or "."
@@ -959,7 +1059,7 @@ class BuiltinExtensions:
         return {"path": raw_path, "symbol": picked["name"], "kind": picked["kind"], "start_line": s, "end_line": e, "content": snippet}
 
     def _read_batch(self, args: dict[str, Any]) -> dict[str, Any]:
-        raw_items = args.get("items")
+        raw_items = args.get("items") if args.get("items") is not None else args.get("requests")
         if not isinstance(raw_items, list) or not raw_items or len(raw_items) > 12:
             raise ValueError("items 必须为 1~12 项数组")
         budget = max(1000, min(24000, int(args.get("max_total_chars") or 16000)))
@@ -987,8 +1087,13 @@ class BuiltinExtensions:
                 else:
                     target = self.workspace.resolve(rpath)
                     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-                    s = max(1, int(it.get("start_line") or 1))
-                    e = min(len(lines), int(it.get("end_line") or (s + 79)))
+                    s = max(1, int(it.get("start_line") or it.get("offset") or 1))
+                    if it.get("end_line") is not None:
+                        e = min(len(lines), int(it["end_line"]))
+                    elif it.get("limit") is not None:
+                        e = min(len(lines), s + max(1, int(it["limit"])) - 1)
+                    else:
+                        e = min(len(lines), s + 79)
                     full_body = chr(10).join(f"{ln}: {lines[ln - 1]}" for ln in range(s, e + 1))
                     body = full_body[: budget - used]
                     used += len(body)
@@ -1202,3 +1307,7 @@ class BuiltinExtensions:
         job_id = str(args.get("job_id") or "").strip()
         self.guard.authorize("extension_write", f"job_kill:{job_id}", risky=True)
         return self.tools.job_kill(job_id=job_id)
+
+    def _agent_chat(self, args: dict[str, Any]) -> dict[str, Any]:
+        caller_ctx = self._caller_context_getter() if callable(self._caller_context_getter) else None
+        return self.chat.handle_tool(args, caller_ctx=caller_ctx)

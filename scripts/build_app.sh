@@ -39,9 +39,9 @@ cat > "$PLIST" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>1.1.0</string>
+  <string>1.2.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.1.0</string>
+  <string>1.2.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
@@ -60,6 +60,10 @@ plutil -lint "$PLIST" >/dev/null
 rm -f "$RUNTIME_DIR/core/"*.py "$RUNTIME_DIR/ui/"*.py
 cp -f "$ROOT/core/"*.py "$RUNTIME_DIR/core/"
 cp -f "$ROOT/ui/"*.py "$RUNTIME_DIR/ui/"
+if [ -d "$ROOT/ui/glass_dist" ]; then
+  rm -rf "$RUNTIME_DIR/ui/glass_dist"
+  cp -R "$ROOT/ui/glass_dist" "$RUNTIME_DIR/ui/glass_dist"
+fi
 
 if [ ! -f "$ROOT/app/AppIcon.icns" ] && [ -f "$ROOT/app/generate_icon.swift" ]; then
   /usr/bin/swift "$ROOT/app/generate_icon.swift" "$ROOT/app"

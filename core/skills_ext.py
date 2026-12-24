@@ -985,7 +985,7 @@ class _StdioMcpClient:
         try:
             self._rpc(
                 "initialize",
-                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
+                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
                 timeout=float(self.cfg.get("startup_timeout", 15.0)),
             )
             self._notify("notifications/initialized", {})
@@ -1126,7 +1126,7 @@ class _HttpMcpClient:
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": "initialize",
-                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
+                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
             },
             timeout=float(self.cfg.get("startup_timeout", 15.0)),
         )
@@ -1378,7 +1378,7 @@ class _SseMcpClient:
             return
         self._rpc(
             "initialize",
-            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.1.0"}},
+            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
             timeout=timeout,
         )
         self._notify("notifications/initialized", {})

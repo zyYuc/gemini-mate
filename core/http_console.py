@@ -27,6 +27,19 @@ from .workspace import WorkspaceError
 
 ALLOWED_CONSOLE_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_CONSOLE_BODY = 1_048_576
+GLASS_DIST_DIR = Path(__file__).resolve().parent.parent / "ui" / "glass_dist"
+STATIC_MIME_TYPES = {
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".json": "application/json; charset=utf-8",
+}
 
 
 def _parse_int(query: dict[str, list[str]], key: str, default: int) -> int:
@@ -100,6 +113,8 @@ def build_console_state(service: GeminiMateService) -> dict[str, Any]:
         "tasks": service.workflow.workspace_task_files(),
         "agent_rules": service.workflow.read_rules(),
         "tunnel": tunnel_state,
+        "subagent": service.subagent.status(),
+        "chat": service.chat.summary(),
         "tools": {
             "settings": config.get("tool_settings", {}),
             "workflow_enabled": bool(config.get("workflow_enabled", True)),
@@ -124,7 +139,12 @@ def make_console_handler(service: GeminiMateService):
             return
 
         def _send(self, code: int, body: Any, content_type: str = "application/json; charset=utf-8") -> None:
-            raw = body.encode("utf-8") if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if isinstance(body, (bytes, bytearray)):
+                raw = bytes(body)
+            elif isinstance(body, str):
+                raw = body.encode("utf-8")
+            else:
+                raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
@@ -190,11 +210,29 @@ def make_console_handler(service: GeminiMateService):
             query = urllib.parse.parse_qs(parsed.query)
 
             if route == "/":
+                cfg = load_config()
+                classic_override = (query.get("classic") or [""])[0] == "1"
+                glass_index = GLASS_DIST_DIR / "index.html"
+                if cfg.get("theme") == "liquid-glass" and not classic_override and glass_index.is_file():
+                    self._send(200, glass_index.read_bytes(), "text/html; charset=utf-8")
+                    return
                 from ui.dashboard import render_dashboard
 
-                cfg = load_config()
                 html_doc = render_dashboard(language=cfg.get("language", "zh-CN"), theme=cfg.get("theme", "cupertino-light"))
                 self._send(200, html_doc, "text/html; charset=utf-8")
+                return
+            if route.startswith("/assets/"):
+                assets_root = (GLASS_DIST_DIR / "assets").resolve()
+                rel = route[len("/assets/"):].lstrip("/")
+                if not rel or ".." in rel:
+                    self._send(404, {"error": "Not Found"})
+                    return
+                candidate = (assets_root / rel).resolve()
+                if not candidate.is_file() or assets_root not in candidate.parents:
+                    self._send(404, {"error": "Not Found"})
+                    return
+                ctype = STATIC_MIME_TYPES.get(candidate.suffix.lower(), "application/octet-stream")
+                self._send(200, candidate.read_bytes(), ctype)
                 return
             if route == "/api/mcps/oauth/callback":
                 state = (query.get("state") or [""])[0]
@@ -234,6 +272,17 @@ def make_console_handler(service: GeminiMateService):
                 return
             if route == "/api/events/stream":
                 self._stream_events()
+                return
+            if route == "/api/chat":
+                room = (query.get("room") or ["general"])[0]
+                limit = max(1, min(300, _parse_int(query, "limit", 120)))
+                pinned = "tool:agent_chat" in (service.extension_hub.pinned_ids() if service.extension_hub else [])
+                try:
+                    snap = service.chat.console_snapshot(room=room, limit=limit)
+                    snap["pinned"] = pinned
+                    self._send(200, snap)
+                except ValueError as error:
+                    self._send(400, {"error": str(error)})
                 return
             if route == "/api/logs":
                 name = (query.get("name") or [""])[0]
@@ -294,6 +343,7 @@ def make_console_handler(service: GeminiMateService):
                     "skills": service.skills.list_skills(service.workspace.root),
                     "mcps": service.mcps.list_servers(),
                     "remote_hosts": service.remote.list_hosts(),
+                    "subagent": service.subagent.status(),
                 })
                 return
             if route == "/api/diagnostics":
@@ -364,6 +414,53 @@ def make_console_handler(service: GeminiMateService):
                     state = service.guard.push_steer(str(body.get("message") or ""), halt=bool(body.get("halt")))
                     self._send(200, {"ok": True, "guard": state})
                     return
+
+                if route == "/api/chat":
+                    action = str(body.get("action") or "send").strip().lower()
+                    pinned = "tool:agent_chat" in (service.extension_hub.pinned_ids() if service.extension_hub else [])
+                    if action == "send":
+                        snap = service.chat.post_user_message(
+                            room=str(body.get("room") or "general"),
+                            text=str(body.get("message") or ""),
+                            sender=str(body.get("sender") or ""),
+                            reply_to=body.get("reply_to"),
+                        )
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    if action == "create_room":
+                        snap = service.chat.create_room(str(body.get("room") or ""))
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    if action == "clear":
+                        target_room = str(body.get("room") or "general")
+                        service.chat.clear_room(target_room, bypass_guard=True)
+                        snap = service.chat.console_snapshot(room=target_room)
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    if action == "delete_room":
+                        target_room = str(body.get("room") or "")
+                        service.chat.delete_room(target_room, bypass_guard=True)
+                        snap = service.chat.console_snapshot(room="general")
+                        snap["deleted_room"] = target_room
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    if action == "board_update":
+                        target_room = str(body.get("room") or "general")
+                        snap = service.chat.console_update_board(target_room, body)
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    if action == "board_clear":
+                        target_room = str(body.get("room") or "general")
+                        snap = service.chat.console_update_board(target_room, {"board_op": "clear"})
+                        snap["pinned"] = pinned
+                        self._send(200, snap)
+                        return
+                    raise ValueError("不支持的群聊操作")
 
                 if route == "/api/snapshots":
                     entry = service.time_machine.create_checkpoint(
@@ -608,11 +705,30 @@ def make_console_handler(service: GeminiMateService):
                     self._send(200, {"ok": True, "item": item, "remote_hosts": service.remote.list_hosts()})
                     return
 
+                if route == "/api/subagent":
+                    action = str(body.get("action") or "update").strip().lower()
+                    if action == "status":
+                        self._send(200, {"ok": True, "subagent": service.subagent.status()})
+                        return
+                    if action == "list":
+                        self._send(200, {"ok": True, **service.subagent.list_jobs()})
+                        return
+                    if action == "cancel":
+                        result = service.subagent.cancel_job(str(body.get("job_id") or ""))
+                        self._send(200, {"ok": True, "result": result, "subagent": service.subagent.status()})
+                        return
+                    if action == "update":
+                        updated = service.subagent.update_settings(body)
+                        service.events.publish({"type": "tools_changed"})
+                        self._send(200, {"ok": True, "subagent": updated})
+                        return
+                    raise ValueError("不支持的子代理操作")
+
                 if route == "/api/preferences":
                     def update_preferences(cfg: dict[str, Any]) -> dict[str, Any]:
                         if body.get("language") in {"zh-CN", "en-US"}:
                             cfg["language"] = body["language"]
-                        if body.get("theme") in {"cupertino-light", "warm-paper", "nordic-mist", "native-dark"}:
+                        if body.get("theme") in {"cupertino-light", "warm-paper", "nordic-mist", "native-dark", "liquid-glass"}:
                             cfg["theme"] = body["theme"]
                         prefs = dict(cfg.get("preferences") or {})
                         for key in ("auto_start_core", "close_to_tray", "magnetic_dock"):

@@ -88,6 +88,15 @@ def load_config() -> dict[str, Any]:
                 "local_require_auth": False,
             },
             "extensions": {"pinned": [], "disabled_builtins": [], "mcp_servers": [], "catalog_mode": "compact"},
+            "subagent": {
+                "enabled": False,
+                "backend": "pi",
+                "allow_write": False,
+                "model": "",
+                "thinking": "",
+                "timeout": 180,
+                "max_concurrent": 2,
+            },
             "remote_hosts": [],
             "preferences": {
                 "auto_start_core": True,

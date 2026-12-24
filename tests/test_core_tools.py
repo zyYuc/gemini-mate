@@ -427,14 +427,14 @@ class CoreToolsTests(unittest.TestCase):
         ninth = self.service.call_tool("read", {"path": "five_hundred.txt"})
         self.assertIsNone(ninth.get("execution_hint"))
 
-        self.service._turn_calls = 84
+        self.service._turn_states["default"]["calls"] = 84
         near_limit = self.service.call_tool("read", {"path": "five_hundred.txt"})
         self.assertIn("85/~100", near_limit["execution_hint"])
 
-        self.service._last_call_at -= 50.0
+        self.service._turn_states["default"]["last_at"] -= 50.0
         reset_call = self.service.call_tool("read", {"path": "five_hundred.txt"})
         self.assertIsNone(reset_call.get("execution_hint"))
-        self.assertEqual(self.service._turn_calls, 1)
+        self.assertEqual(self.service._turn_states["default"]["calls"], 1)
 
     @unittest.skipUnless(platform.system() == "Darwin" and shutil.which("sandbox-exec"), "需要 macOS sandbox-exec")
     def test_transparent_security_controls_network_unsandboxed_secrets_and_dynamic_prompts(self):

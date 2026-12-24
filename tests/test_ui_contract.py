@@ -23,7 +23,7 @@ class UiContractTests(unittest.TestCase):
                 self.assertTrue(value.strip(), f"{lang}.{key} 不能为空")
 
     def test_four_themes_have_required_tokens(self):
-        self.assertEqual(set(THEMES.keys()), {"cupertino-light", "warm-paper", "nordic-mist", "native-dark"})
+        self.assertEqual(set(THEMES.keys()), {"cupertino-light", "warm-paper", "nordic-mist", "native-dark", "liquid-glass"})
         required = {"bg-canvas", "bg-card", "ink-primary", "ink-muted", "accent", "border"}
         for theme_id, tokens in THEMES.items():
             self.assertTrue(required.issubset(tokens.keys()), f"主题 {theme_id} 缺少关键颜色变量")
@@ -50,6 +50,8 @@ class UiContractTests(unittest.TestCase):
             "chkSandbox", "chkNetwork", "chkRestrictWs", "chkHideSec",
             "qSandbox", "qNetwork", "PERM_PRESETS", "permissions_preview", "remote_direct_tip",
             "sidebarVersion", "btnRepoGithub", "sidebar-footer",
+            "subagentCard", "chkSubagentEnabled", "chkSubagentWrite", "btnSaveSubagent",
+            "chatStreamBox", "chatMsgInput", "btnCopyChatPrompt", "chat-avatar", "chat-bubble",
         ):
             self.assertIn(token, html_doc)
         self.assertNotIn("oauth_srv_active", html_doc)
@@ -59,7 +61,7 @@ class UiContractTests(unittest.TestCase):
         self.assertNotRegex(html_doc, r"(?<![.\w])(alert|confirm|prompt)\(")
 
         for module_id in (
-            "activity", "ledger", "timemachine", "workspaces", "rules",
+            "activity", "chat", "ledger", "timemachine", "workspaces", "rules",
             "tunnel", "permissions", "tools", "skills", "mcps", "remote", "preferences",
         ):
             self.assertIn(f'"{module_id}"', html_doc)
@@ -70,7 +72,7 @@ class UiContractTests(unittest.TestCase):
             "/api/snapshots/diff", "/api/snapshots/restore", "/api/ledger",
             "/api/report", "/api/workspaces", "/api/agent-rules", "/api/tunnel",
             "/api/tunnel/snippet", "/api/tools", "/api/extensions", "/api/skills",
-            "/api/mcps", "/api/remote", "/api/preferences", "/api/diagnostics",
+            "/api/mcps", "/api/remote", "/api/subagent", "/api/chat", "/api/preferences", "/api/diagnostics",
         ):
             self.assertIn(endpoint, html_doc)
 
