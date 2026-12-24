@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,12 @@ from core.workspace import WorkspaceError
 
 
 def _write_mock_pi(path: Path, body: str) -> Path:
+    if os.name == "nt":
+        py_path = path.with_suffix(".py")
+        py_path.write_text(body, encoding="utf-8")
+        cmd_path = path.with_suffix(".cmd")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8")
+        return cmd_path
     path.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
     path.chmod(0o755)
     return path
