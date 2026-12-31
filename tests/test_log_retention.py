@@ -310,6 +310,30 @@ class LogRetentionTests(unittest.TestCase):
             from_config.assert_called_once_with(self.log_dir)
             schedule.assert_called_once_with()
 
+    def test_read_full_log_rejects_same_directory_symlink_to_core_log(self):
+        core_log = self.log_dir / "core.log"
+        core_log.write_text("sensitive core runtime log", encoding="utf-8")
+        sym_name = self._log_name("bash", 99)
+        sym_path = self.log_dir / sym_name
+        sym_path.symlink_to(core_log)
+        with patch.dict(os.environ, {"GEMINIMATE_LOG_DIR": str(self.log_dir)}):
+            with self.assertRaises(FileNotFoundError):
+                CoreTools.read_full_log(sym_name)
+
+    def test_resolve_active_respects_explicit_env_disable_without_config_fallback(self):
+        data_root = Path(self.temporary.name) / "data-env-disable"
+        with patch.dict(os.environ, {"GEMINIMATE_HOME": str(data_root)}, clear=False):
+            save_config({"log_retention": {"enabled": True, "mode": "gzip", "max_age_days": 14, "max_files": 50}})
+            for disabled_val in ("0", "false", "off"):
+                with patch.dict(os.environ, {"GEMINIMATE_LOG_RETENTION": disabled_val}, clear=False):
+                    self.assertIsNone(LogRetention.resolve_active(self.log_dir))
+            env_copy = dict(os.environ)
+            env_copy.pop("GEMINIMATE_LOG_RETENTION", None)
+            with patch.dict(os.environ, env_copy, clear=True):
+                active = LogRetention.resolve_active(self.log_dir)
+                self.assertIsNotNone(active)
+                self.assertEqual(active.mode, "gzip")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,7 @@ from .guard import Guard
 from .ledger import Ledger
 from .platform_compat import IS_WINDOWS, sandbox_supported
 from .remote_ssh import RemoteSshManager
+from .runtime_log import log_warn
 from .skills_ext import ExternalMcpManager, SkillsManager
 from .storage import load_config
 from .subagent import THINKING_LEVELS, SubagentManager
@@ -785,15 +786,18 @@ class GeminiMateService:
                     if record_failed:
                         return
                     full_log_val = info.get("full_log")
-                    self.ledger.update(event_id, {
-                        "duration_ms": max(1, int(info.get("duration_ms") or 0)),
-                        "exit_code": info.get("exit_code"),
-                        "timed_out": bool(info.get("timed_out")),
-                        "used_fallback": bool(info.get("used_fallback")),
-                        "status": info.get("ledger_status") or "unknown",
-                        "full_log": Path(str(full_log_val)).name if full_log_val else info.get("log_file"),
-                        "denied": False,
-                    })
+                    try:
+                        self.ledger.update(event_id, {
+                            "duration_ms": max(1, int(info.get("duration_ms") or 0)),
+                            "exit_code": info.get("exit_code"),
+                            "timed_out": bool(info.get("timed_out")),
+                            "used_fallback": bool(info.get("used_fallback")),
+                            "status": info.get("ledger_status") or "unknown",
+                            "full_log": Path(str(full_log_val)).name if full_log_val else info.get("log_file"),
+                            "denied": False,
+                        })
+                    except Exception as err:
+                        log_warn("application", f"更新远程后台任务账本失败 ({info.get('job_id') or event_id})", error=err)
 
                 result = self.remote.run_command(
                     host,

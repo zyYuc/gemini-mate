@@ -289,6 +289,81 @@ class RemoteSshEnhancementsTests(unittest.TestCase):
         })
         self.assertTrue(sent["ok"])
 
+    def test_control_dir_reuses_fallback_mkdtemp_on_symlink_and_cleans_on_shutdown(self) -> None:
+        if os.name != "posix":
+            self.skipTest("仅 POSIX 平台测试 /tmp 符号链接回退")
+        long_home = self.root / ("a" * 80) / "deep_geminimate_home"
+        symlink_path = Path(f"/tmp/gm-ssh-{os.getuid()}")
+        orig_is_symlink = Path.is_symlink
+
+        def _fake_is_symlink(path_obj: Path) -> bool:
+            if path_obj == symlink_path:
+                return True
+            return orig_is_symlink(path_obj)
+
+        with patch.dict(os.environ, {"GEMINIMATE_HOME": str(long_home)}), patch(
+            "core.remote_ssh.IS_WINDOWS", False
+        ), patch.object(Path, "is_symlink", autospec=True, side_effect=_fake_is_symlink):
+            first = RemoteSshManager._control_dir(self.service.remote._control_dirs)
+            second = RemoteSshManager._control_dir(self.service.remote._control_dirs)
+            self.assertEqual(first, second)
+            self.assertNotEqual(first, symlink_path)
+            self.assertTrue(first.is_dir())
+            self.assertIn(first, self.service.remote._control_dirs)
+
+            # shutdown() 应安全清理回退创建的临时控制目录
+            self.service.remote.shutdown()
+            self.assertFalse(first.exists())
+
+    def test_remote_background_job_aborts_fallback_when_halted(self) -> None:
+        self.service.remote.upsert_host({
+            "alias": "halt_fb_box",
+            "target": "dev@primary.invalid",
+            "fallback_host": "backup.invalid",
+            "port": 22,
+            "access": "readwrite",
+            "auth_type": "key",
+            "enabled": True,
+        })
+        fallback_marker = self.root / "fallback_invoked.flag"
+        mock_ssh = _make_mock_ssh(
+            self.root,
+            "mock_halt_fb_ssh.py",
+            "import pathlib, sys, time\n"
+            "target = sys.argv[-2]\n"
+            "if 'primary.invalid' in target:\n"
+            "    time.sleep(0.25)\n"
+            "    sys.stderr.write('ssh: connect to host primary.invalid port 22: Connection refused\\n')\n"
+            "    sys.exit(255)\n"
+            f"pathlib.Path({str(fallback_marker)!r}).write_text('RAN', encoding='utf-8')\n"
+            "print('FALLBACK_SHOULD_NOT_RUN', flush=True)\n",
+        )
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(mock_ssh)}):
+            started = self.service.call_tool("remote_ssh", {
+                "action": "run",
+                "host": "halt_fb_box",
+                "command": "uname -a",
+                "background": True,
+            })
+            jid = started["job_id"]
+            self.service.guard.set_control(halt=True)
+            self.assertTrue(self.service.guard.is_halted)
+            deadline = time.monotonic() + 5.0
+            while self.service.remote.get_job_status(jid)["status"] == "running":
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            st = self.service.remote.get_job_status(jid)
+            self.assertFalse(st["used_fallback"])
+            self.assertEqual(st["status"], "killed")
+            self.assertFalse(fallback_marker.exists())
+
+    def test_remote_ssh_reuses_log_retention_instance(self) -> None:
+        with patch.dict(os.environ, {"GEMINIMATE_LOG_RETENTION": "1", "GEMINIMATE_LOG_RETENTION_MODE": "gzip"}, clear=False):
+            first = self.service.remote._get_log_retention(self.log_dir)
+            second = self.service.remote._get_log_retention(self.log_dir)
+            self.assertIsNotNone(first)
+            self.assertIs(first, second)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -234,12 +234,12 @@ Local bypass is granted **only** when all 5 checks pass simultaneously:
 | | `tool:read_batch` | Reads multiple file slices in one call with explicit truncation markers |
 | **Git & Logs** | `tool:git_ops` | Controlled read-only Git operations (`status`, `diff`, `log`, `show`, `branch`) |
 | | `tool:read_folded_log` | Reads slices or tails of folded `bash`/SSH logs (supports active `.log`, `archive/*.log`, and `archive/*.log.gz`) |
-| | `tool:job_status` | Checks status, PID, exit code, and duration of background `bash` jobs |
-| | `tool:job_output` | Reads incremental or tail output slices from background `bash` jobs |
-| | `tool:job_kill` | Terminates a running background `bash` job and its process group |
+| | `tool:job_status` | Checks status, PID, exit code, and duration of background `bash` and `remote_ssh(background=true)` (`ssh-` prefix) jobs |
+| | `tool:job_output` | Reads incremental or tail output slices from background `bash` and `remote_ssh(background=true)` (`ssh-` prefix) jobs |
+| | `tool:job_kill` | Terminates a running background `bash` or `remote_ssh(background=true)` (`ssh-` prefix) job and its process group |
 | **Memory & System** | `tool:project_memory` | Stores/reads per-workspace persistent notes and conventions |
 | | `tool:sys_info` | Reports OS, CPU/memory summary, and mounted workspace metadata |
-| | `tool:agent_chat` | Multi-agent collaboration chatroom & shared task board |
+| | `tool:agent_chat` | **[Frozen · Compatibility / Dispatch Receipt Mode]** Multi-agent chatroom & shared task board; kept for compatibility and dispatch receipts with no new group-chat features planned |
 
 ### 5.3 Logs, Ledger Rotation & Disk Governance
 

@@ -53,7 +53,8 @@ class Ledger:
                 break
         os.replace(self.path, archive_path)
         safe_chmod(archive_path, 0o600)
-        self.path.write_text("", encoding="utf-8")
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
         safe_chmod(self.path, 0o600)
         self._cache_sig = None
         self._cache_items = []
@@ -157,33 +158,74 @@ class Ledger:
             return [Ledger._sanitize(item) for item in value]
         return value
 
-    def record(self, event: dict[str, Any]) -> dict[str, Any]:
+    def _record_locked(self, event: dict[str, Any]) -> dict[str, Any]:
         item = self._sanitize({"timestamp": time.time(), **event})
         line = json.dumps(item, ensure_ascii=False) + "\n"
         line_bytes = len(line.encode("utf-8"))
         threshold = self._effective_max_bytes()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self._lock:
-            try:
-                current_size = self.path.stat().st_size
-            except FileNotFoundError:
-                current_size = 0
-            if current_size > 0 and current_size + line_bytes > threshold:
-                self._rotate_locked()
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-                handle.flush()
-            self._cache_sig = None
+        try:
+            current_size = self.path.stat().st_size
+        except FileNotFoundError:
+            current_size = 0
+        if current_size > 0 and current_size + line_bytes > threshold:
+            self._rotate_locked()
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+            handle.flush()
+        self._cache_sig = None
         safe_chmod(self.path, 0o600)
         return item
+
+    def record(self, event: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            return self._record_locked(event)
+
+    def _find_in_latest_archive_locked(self, event_id: str) -> dict[str, Any] | None:
+        candidates: list[tuple[int, str, Path]] = []
+        try:
+            for path in self.path.parent.glob("events-*.jsonl"):
+                if path.is_symlink():
+                    continue
+                try:
+                    st = path.stat()
+                except OSError:
+                    continue
+                candidates.append((st.st_mtime_ns, path.name, path))
+        except OSError:
+            return None
+        if not candidates:
+            return None
+        candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        latest_archive = candidates[0][2]
+        matched: dict[str, Any] | None = None
+        try:
+            with latest_archive.open("r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(item, dict) and item.get("event_id") == event_id:
+                        matched = item
+        except OSError:
+            return None
+        return matched
 
     def update(self, event_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             history = list(self._load_all_locked())
-        current = next((item for item in reversed(history) if item.get("event_id") == event_id), None)
-        if current is None:
-            raise KeyError(f"找不到账本事件：{event_id}")
-        return self.record({**current, **changes, "event_id": event_id, "timestamp": current.get("timestamp", time.time())})
+            current = next((item for item in reversed(history) if item.get("event_id") == event_id), None)
+            if current is None:
+                current = self._find_in_latest_archive_locked(event_id)
+            if current is None:
+                payload = {**changes, "event_id": event_id}
+            else:
+                payload = {**current, **changes, "event_id": event_id, "timestamp": current.get("timestamp", time.time())}
+            return self._record_locked(payload)
 
     def events(self, limit: int | None = 1000, query: str = "", category: str = "all") -> list[dict[str, Any]]:
         with self._lock:

@@ -163,9 +163,17 @@ final class ProcessSupervisor: @unchecked Sendable {
         let logDir = homeDirectory.appendingPathComponent("logs")
         try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let logURL = logDir.appendingPathComponent("core.log")
-        FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        let logHandle = try FileHandle(forWritingTo: logURL)
-        try logHandle.truncate(atOffset: 0)
+        let fd = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_TRUNC, mode_t(0o600))
+        guard fd >= 0 else {
+            let errCode = errno
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errCode),
+                userInfo: [NSLocalizedDescriptionKey: "无法打开运行日志 core.log: \(String(cString: strerror(errCode)))"]
+            )
+        }
+        _ = fchmod(fd, mode_t(0o600))
+        let logHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
         let proc = Process()
         proc.executableURL = pythonURL

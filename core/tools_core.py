@@ -31,6 +31,7 @@ from .platform_compat import (
     sandbox_supported,
     terminate_process_tree,
 )
+from .runtime_log import log_warn
 from .time_machine import TimeMachine
 from .workflow_guide import WorkflowGuide
 from .storage import data_root, load_config
@@ -52,13 +53,13 @@ class CoreTools:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
-        self.log_retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
+        self.log_retention = LogRetention.resolve_active(log_dir)
         if self.log_retention is not None:
             self.log_retention.schedule()
 
     def reload_log_retention(self) -> LogRetention | None:
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
-        self.log_retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
+        self.log_retention = LogRetention.resolve_active(log_dir)
         return self.log_retention
 
     def read(self, path: str, offset: int = 1, limit: int = 800) -> dict[str, Any]:
@@ -349,6 +350,8 @@ class CoreTools:
                         "status": ("completed" if rc == 0 else "failed") if final_status == "exited" else final_status,
                         "denied": False,
                     })
+                except Exception as err:
+                    log_warn("tools_core", f"更新后台 bash 任务账本失败 ({job_id})", error=err)
                 finally:
                     with self._jobs_lock:
                         if rec is not None:
@@ -585,7 +588,10 @@ class CoreTools:
     def read_full_log(name: str) -> str:
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser().resolve(strict=False)
         basename = Path(name).name
-        candidate = (log_dir / basename).resolve(strict=False)
+        raw = log_dir / basename
+        if raw.is_symlink():
+            raise FileNotFoundError("找不到指定的完整日志")
+        candidate = raw.resolve(strict=False)
         if candidate.parent == log_dir and candidate.is_file() and not candidate.is_symlink():
             if candidate.suffix == ".gz":
                 with gzip.open(candidate, "rt", encoding="utf-8", errors="replace") as handle:

@@ -96,6 +96,47 @@ class LedgerRotationTests(unittest.TestCase):
         self.assertIn("[INFO] [test]", line)
         self.assertNotIn("mysecret", line)
 
+    def test_update_across_rotation_recovers_from_archive_without_key_error(self):
+        with patch.dict(os.environ, {"GEMINIMATE_HOME": str(self.data_home)}, clear=False):
+            ledger = Ledger(max_bytes=260)
+            running = ledger.record({
+                "event_id": "bg-rotate-1",
+                "tool": "bash",
+                "target": "[background:job-1] long build",
+                "status": "running",
+                "duration_ms": 0,
+            })
+            # 写入足够大的事件触发轮转，使 bg-rotate-1 落入归档文件
+            ledger.record({
+                "tool": "bash",
+                "target": "trigger-rotation " + ("x" * 220),
+                "status": "completed",
+                "duration_ms": 10,
+            })
+            archives = list(self.data_home.glob("events-*.jsonl"))
+            self.assertEqual(len(archives), 1)
+
+            updated = ledger.update("bg-rotate-1", {
+                "status": "completed",
+                "exit_code": 0,
+                "duration_ms": 456,
+            })
+            self.assertEqual(updated["event_id"], "bg-rotate-1")
+            self.assertEqual(updated["status"], "completed")
+            self.assertEqual(updated["exit_code"], 0)
+            self.assertEqual(updated["tool"], "bash")
+            self.assertEqual(updated["target"], running["target"])
+            self.assertEqual(updated["timestamp"], running["timestamp"])
+
+            active_match = [ev for ev in ledger.events(limit=None) if ev.get("event_id") == "bg-rotate-1"]
+            self.assertEqual(len(active_match), 1)
+            self.assertEqual(active_match[0]["status"], "completed")
+
+            # 即使活动账本与归档均无原记录，也不应抛 KeyError
+            orphan = ledger.update("orphan-event-id", {"tool": "remote_ssh", "status": "failed", "exit_code": 1})
+            self.assertEqual(orphan["event_id"], "orphan-event-id")
+            self.assertEqual(orphan["status"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

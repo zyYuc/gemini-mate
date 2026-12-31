@@ -56,6 +56,13 @@ class Guard:
     def get_request_cancel_event(self) -> threading.Event | None:
         return getattr(self._req_cancel, "event", None)
 
+    @property
+    def is_halted(self) -> bool:
+        with self._lock:
+            if self._halted:
+                return True
+        return bool(load_config().get("halted"))
+
     @staticmethod
     def _session_key(tool: str, target: str) -> str:
         if tool == "bash":

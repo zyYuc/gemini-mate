@@ -59,6 +59,11 @@ def _shorten_home_str(path_str: str) -> str:
     return path_str
 
 
+_CONTROL_DIR_LOCK = threading.Lock()
+_FALLBACK_CONTROL_DIR: Path | None = None
+_CREATED_CONTROL_DIRS: set[Path] = set()
+
+
 class RemoteSshManager:
     def __init__(self, guard: Guard) -> None:
         self.guard = guard
@@ -68,6 +73,20 @@ class RemoteSshManager:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._control_dirs: set[Path] = set()
+        self._retention_lock = threading.Lock()
+        self._retention_cache: dict[tuple[str, str, int, int], LogRetention] = {}
+
+    def _get_log_retention(self, log_dir: Path) -> LogRetention | None:
+        resolved = LogRetention.resolve_active(log_dir)
+        if resolved is None:
+            return None
+        key = (str(resolved.log_dir), resolved.mode, resolved.max_age_days, resolved.max_files)
+        with self._retention_lock:
+            cached = self._retention_cache.get(key)
+            if cached is None:
+                self._retention_cache[key] = resolved
+                cached = resolved
+            return cached
 
     def _load_secrets(self) -> dict[str, dict[str, str]]:
         raw = load_json(self.secrets_path, {})
@@ -400,24 +419,51 @@ class RemoteSshManager:
         )
 
     @staticmethod
-    def _control_dir() -> Path:
+    def _control_dir(control_dirs: set[Path] | None = None) -> Path:
         """返回长度安全的 SSH ControlPath 控制目录（防止 macOS Unix socket 104 字节上限报错）。"""
+        global _FALLBACK_CONTROL_DIR
         primary = data_root() / "ctl"
         if len(os.fsencode(str(primary))) <= 60:
             ctl_dir = primary
+            ctl_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            safe_chmod(ctl_dir, 0o700)
         else:
             uid = os.getuid() if hasattr(os, "getuid") else os.getpid()
-            ctl_dir = Path(f"/tmp/gm-ssh-{uid}")
-            if ctl_dir.is_symlink():
-                ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
-            elif ctl_dir.exists() and hasattr(os, "getuid"):
+            candidate = Path(f"/tmp/gm-ssh-{uid}")
+            needs_fallback = False
+            if candidate.is_symlink():
+                needs_fallback = True
+            elif candidate.exists():
                 try:
-                    if ctl_dir.stat().st_uid != os.getuid():
-                        ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
+                    st = candidate.stat()
+                    if not candidate.is_dir() or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+                        needs_fallback = True
                 except OSError:
-                    ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
-        ctl_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        safe_chmod(ctl_dir, 0o700)
+                    needs_fallback = True
+            if not needs_fallback:
+                ctl_dir = candidate
+                ctl_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                safe_chmod(ctl_dir, 0o700)
+            else:
+                with _CONTROL_DIR_LOCK:
+                    cached = _FALLBACK_CONTROL_DIR
+                    reuse = False
+                    if cached is not None and not cached.is_symlink() and cached.is_dir():
+                        try:
+                            if not hasattr(os, "getuid") or cached.stat().st_uid == os.getuid():
+                                reuse = True
+                        except OSError:
+                            reuse = False
+                    if reuse and cached is not None:
+                        ctl_dir = cached
+                    else:
+                        ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
+                        safe_chmod(ctl_dir, 0o700)
+                        _FALLBACK_CONTROL_DIR = ctl_dir
+        with _CONTROL_DIR_LOCK:
+            _CREATED_CONTROL_DIRS.add(ctl_dir)
+            if control_dirs is not None:
+                control_dirs.add(ctl_dir)
         return ctl_dir
 
     @staticmethod
@@ -427,6 +473,7 @@ class RemoteSshManager:
         *,
         batch_mode: bool = True,
         connect_timeout: int = 8,
+        control_dirs: set[Path] | None = None,
     ) -> list[str]:
         ssh_bin = os.environ.get("GEMINIMATE_SSH_BIN", "ssh").strip() or "ssh"
         if IS_WINDOWS and ssh_bin.lower().endswith(".py"):
@@ -447,7 +494,7 @@ class RemoteSshManager:
                 if not RemoteSshManager._ssh_config_mentions_option(option):
                     argv.extend(["-o", f"{option}={value}"])
             if not RemoteSshManager._ssh_config_mentions_option("ControlPath"):
-                ctl_dir = RemoteSshManager._control_dir()
+                ctl_dir = RemoteSshManager._control_dir(control_dirs)
                 argv.extend(["-o", f"ControlPath={ctl_dir / '%C'}"])
         argv.extend(["-o", "StrictHostKeyChecking=accept-new", "-p", str(spec.get("port", 22))])
         if not batch_mode:
@@ -623,10 +670,22 @@ class RemoteSshManager:
         auth_type = str(spec.get("auth_type") or "key")
         secret = sec.get("password", "") if auth_type == "password" else sec.get("passphrase", "")
         if not secret:
-            argv = self._build_ssh_argv(spec, remote_command, batch_mode=True, connect_timeout=connect_timeout)
+            argv = self._build_ssh_argv(
+                spec,
+                remote_command,
+                batch_mode=True,
+                connect_timeout=connect_timeout,
+                control_dirs=self._control_dirs,
+            )
             return self._execute_ssh_popen(argv, timeout=timeout)
 
-        argv = self._build_ssh_argv(spec, remote_command, batch_mode=False, connect_timeout=connect_timeout)
+        argv = self._build_ssh_argv(
+            spec,
+            remote_command,
+            batch_mode=False,
+            connect_timeout=connect_timeout,
+            control_dirs=self._control_dirs,
+        )
         with tempfile.TemporaryDirectory() as tmp_str:
             if IS_WINDOWS:
                 askpass_path = Path(tmp_str) / "askpass.cmd"
@@ -666,9 +725,21 @@ class RemoteSshManager:
         auth_type = str(spec.get("auth_type") or "key")
         secret = sec.get("password", "") if auth_type == "password" else sec.get("passphrase", "")
         if not secret:
-            argv = self._build_ssh_argv(spec, remote_command, batch_mode=True, connect_timeout=connect_timeout)
+            argv = self._build_ssh_argv(
+                spec,
+                remote_command,
+                batch_mode=True,
+                connect_timeout=connect_timeout,
+                control_dirs=self._control_dirs,
+            )
             return argv, None, None
-        argv = self._build_ssh_argv(spec, remote_command, batch_mode=False, connect_timeout=connect_timeout)
+        argv = self._build_ssh_argv(
+            spec,
+            remote_command,
+            batch_mode=False,
+            connect_timeout=connect_timeout,
+            control_dirs=self._control_dirs,
+        )
         tmp_dir = tempfile.TemporaryDirectory(prefix="geminimate-ssh-askpass-")
         if IS_WINDOWS:
             askpass_path = Path(tmp_dir.name) / "askpass.cmd"
@@ -799,17 +870,19 @@ class RemoteSshManager:
                 code = proc.wait(timeout=2.0) if proc.poll() is None else int(proc.returncode or 0)
                 return code, "".join(err_tail), proc_timed_out
 
+            halted_abort = False
             try:
                 rc, err_text, timed_out = _wait_proc(process)
                 with self._jobs_lock:
                     kill_req = bool((self._jobs.get(job_id) or {}).get("kill_requested"))
-                if not kill_req and not timed_out and self._is_connection_failure(
+                if self.guard.is_halted:
+                    halted_abort = True
+                if not kill_req and not halted_abort and not timed_out and self._is_connection_failure(
                     subprocess.CompletedProcess(argv, rc, "", err_text)
                 ):
                     fb_spec = self._fallback_spec(spec)
                     if fb_spec is not None and time.monotonic() < deadline:
                         primary_error = err_text.strip()[:240]
-                        _append_log(f"\n[ssh] 主地址连接失败，正在切换备用地址 {fb_spec['target']}...\n")
                         self.guard.unregister_process(process)
                         kill_process_group(process.pid)
                         if cur_tmp is not None:
@@ -818,32 +891,49 @@ class RemoteSshManager:
                             except OSError:
                                 pass
                             cur_tmp = None
-                        fb_argv, fb_env, fb_tmp = self._prepare_ssh_exec(fb_spec, command, connect_timeout=8)
-                        cur_tmp = fb_tmp
-                        fb_proc = subprocess.Popen(
-                            fb_argv,
-                            env=fb_env,
-                            stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,
-                            text=True,
-                            encoding="utf-8",
-                            errors="replace",
-                            **popen_group_kwargs(),
-                        )
-                        cur_proc = fb_proc
-                        used_target = str(fb_spec["target"])
-                        used_fallback = True
-                        self.guard.register_process(fb_proc)
                         with self._jobs_lock:
-                            rec_fb = self._jobs.get(job_id)
-                            if rec_fb is not None:
-                                rec_fb["process"] = fb_proc
-                                rec_fb["pid"] = fb_proc.pid
-                                rec_fb["used_target"] = used_target
-                                rec_fb["used_fallback"] = True
-                                rec_fb["primary_error"] = primary_error
-                        rc, _, timed_out = _wait_proc(fb_proc)
+                            kill_req = bool((self._jobs.get(job_id) or {}).get("kill_requested"))
+                        if self.guard.is_halted:
+                            halted_abort = True
+                        if not kill_req and not halted_abort and time.monotonic() < deadline:
+                            fb_argv, fb_env, fb_tmp = self._prepare_ssh_exec(fb_spec, command, connect_timeout=8)
+                            cur_tmp = fb_tmp
+                            with self._jobs_lock:
+                                kill_req = bool((self._jobs.get(job_id) or {}).get("kill_requested"))
+                            if self.guard.is_halted:
+                                halted_abort = True
+                            if not kill_req and not halted_abort and time.monotonic() < deadline:
+                                _append_log(f"\n[ssh] 主地址连接失败，正在切换备用地址 {fb_spec['target']}...\n")
+                                fb_proc = subprocess.Popen(
+                                    fb_argv,
+                                    env=fb_env,
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,
+                                    text=True,
+                                    encoding="utf-8",
+                                    errors="replace",
+                                    **popen_group_kwargs(),
+                                )
+                                cur_proc = fb_proc
+                                used_target = str(fb_spec["target"])
+                                used_fallback = True
+                                self.guard.register_process(fb_proc)
+                                with self._jobs_lock:
+                                    rec_fb = self._jobs.get(job_id)
+                                    if rec_fb is not None:
+                                        rec_fb["process"] = fb_proc
+                                        rec_fb["pid"] = fb_proc.pid
+                                        rec_fb["used_target"] = used_target
+                                        rec_fb["used_fallback"] = True
+                                        rec_fb["primary_error"] = primary_error
+                                        kill_req = bool(rec_fb.get("kill_requested"))
+                                if kill_req or self.guard.is_halted:
+                                    if self.guard.is_halted:
+                                        halted_abort = True
+                                    terminate_process_tree(fb_proc, force=True)
+                                    kill_process_group(fb_proc.pid)
+                                rc, _, timed_out = _wait_proc(fb_proc)
                 if timed_out:
                     _append_log(f"\n远程后台任务超过上限 {max_seconds} 秒，已终止。\n")
                     rc = 124
@@ -862,7 +952,7 @@ class RemoteSshManager:
                         cur_tmp.cleanup()
                     except OSError:
                         pass
-                retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
+                retention = self._get_log_retention(log_dir)
                 if retention is not None:
                     retention.schedule()
                 finished_wall = time.time()
@@ -871,7 +961,7 @@ class RemoteSshManager:
                 with self._jobs_lock:
                     rec = self._jobs.get(job_id)
                     if rec is not None:
-                        if rec.get("kill_requested"):
+                        if rec.get("kill_requested") or halted_abort:
                             final_status = "killed"
                         elif timed_out:
                             final_status = "timed_out"
@@ -1060,7 +1150,11 @@ class RemoteSshManager:
                 pass
         if IS_WINDOWS:
             return
-        candidates: set[Path] = set(self._control_dirs)
+        global _FALLBACK_CONTROL_DIR
+        with _CONTROL_DIR_LOCK:
+            tracked_dirs = set(self._control_dirs) | set(_CREATED_CONTROL_DIRS)
+            fallback_dir = _FALLBACK_CONTROL_DIR
+        candidates: set[Path] = set(tracked_dirs)
         candidates.add(data_root() / "ctl")
         if hasattr(os, "getuid"):
             candidates.add(Path(f"/tmp/gm-ssh-{os.getuid()}"))
@@ -1076,8 +1170,19 @@ class RemoteSshManager:
                             entry.unlink()
                     except OSError:
                         pass
+                if fallback_dir is not None and ctl_dir == fallback_dir:
+                    try:
+                        ctl_dir.rmdir()
+                    except OSError:
+                        pass
             except OSError:
                 pass
+        with _CONTROL_DIR_LOCK:
+            if fallback_dir is not None and not fallback_dir.exists():
+                _FALLBACK_CONTROL_DIR = None
+            removed = {d for d in tracked_dirs if not d.exists()}
+            _CREATED_CONTROL_DIRS.difference_update(removed)
+            self._control_dirs.difference_update(removed)
 
     def run_command(
         self,
@@ -1149,7 +1254,7 @@ class RemoteSshManager:
             log_content = raw_stdout if not raw_stderr else (f"{raw_stdout}\n[stderr]\n{raw_stderr}" if raw_stdout else f"[stderr]\n{raw_stderr}")
             full_log_path.write_text(log_content, encoding="utf-8")
             safe_chmod(full_log_path, 0o600)
-            retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
+            retention = self._get_log_retention(log_dir)
             if retention is not None:
                 retention.schedule()
             payload["omitted_chars"] = omitted_chars

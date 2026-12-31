@@ -17,8 +17,10 @@ CORE_LOG_KEEP_BYTES = 1 * 1024 * 1024
 
 _LOG_LOCK = threading.Lock()
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)(bearer\s+|authorization[:=]\s*bearer\s+)([^\s,;\"']+)"),
-    re.compile(r"(?i)((?:api[_-]?key|token|secret|password|passwd|access[_-]?token|refresh[_-]?token)\s*[=:]\s*)([^\s,;\"'&]+)"),
+    re.compile(r"""(?i)((?:authorization\s*[:=]\s*)?bearer\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'&]+)"""),
+    re.compile(
+        r"""(?i)(["']?(?:api[_-]?key|token|secret|password|passwd|access[_-]?token|refresh[_-]?token)["']?\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'&}\]]+)"""
+    ),
     re.compile(r"(/mcp/)([A-Za-z0-9._~-]{8,})"),
 )
 

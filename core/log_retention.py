@@ -6,6 +6,7 @@ import gzip
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -117,6 +118,13 @@ class LogRetention:
             mode=cfg["mode"],
         )
 
+    @classmethod
+    def resolve_active(cls, log_dir: Path) -> "LogRetention | None":
+        raw_env = os.environ.get("GEMINIMATE_LOG_RETENTION")
+        if raw_env is not None and raw_env.strip() != "":
+            return cls.from_environment(log_dir)
+        return cls.from_config(log_dir)
+
     def preview(self, *, now: float | None = None) -> dict[str, Any]:
         """以只读方式列出将处理的旧日志文件。"""
         current_time = time.time() if now is None else float(now)
@@ -141,7 +149,7 @@ class LogRetention:
                 continue
             try:
                 info = path.stat(follow_symlinks=False)
-                if not path.is_file() or info.st_nlink < 1 or info.st_mtime > current_time - _ACTIVE_WRITE_GRACE_SECONDS:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink < 1 or info.st_mtime > current_time - _ACTIVE_WRITE_GRACE_SECONDS:
                     continue
             except OSError:
                 continue
@@ -212,7 +220,7 @@ class LogRetention:
                 info = source.stat(follow_symlinks=False)
                 if (
                     source.is_symlink()
-                    or not source.is_file()
+                    or not stat.S_ISREG(info.st_mode)
                     or info.st_mtime != item["modified_at"]
                     or info.st_mtime > current_time - _ACTIVE_WRITE_GRACE_SECONDS
                 ):

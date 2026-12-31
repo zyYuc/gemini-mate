@@ -285,12 +285,12 @@ open ~/Applications/GeminiMate.app
 | | `tool:read_batch` | 一次性批量读取多个文件片段，总字符超限时明确标记截断状态 |
 | **版本与日志** | `tool:git_ops` | 受控只读 Git 查看（`status` / `diff` / `log` / `show` / `branch`），严禁危险写入参数 |
 | | `tool:read_folded_log` | 按行号或末尾倒序读取被 `bash` / SSH 折叠存盘的完整长日志（兼容活动 `.log`、`archive/*.log` 与 `archive/*.log.gz`） |
-| | `tool:job_status` | 查询后台 `bash` 任务运行状态、PID、退出码与耗时 |
-| | `tool:job_output` | 按行号切片或倒序读取后台 `bash` 任务输出日志 |
-| | `tool:job_kill` | 终止运行中的后台 `bash` 任务及其进程组 |
+| | `tool:job_status` | 查询后台 `bash` 与 `remote_ssh(background=true)`（`ssh-` 前缀）任务运行状态、PID、退出码与耗时 |
+| | `tool:job_output` | 按行号切片或倒序读取后台 `bash` 与 `remote_ssh(background=true)`（`ssh-` 前缀）任务输出日志 |
+| | `tool:job_kill` | 终止运行中的后台 `bash` 或 `remote_ssh(background=true)`（`ssh-` 前缀）任务及其进程组 |
 | **记忆与环境** | `tool:project_memory` | 读写当前项目工作区持久化的结构化备忘（如常用命令、架构约定） |
 | | `tool:sys_info` | 查看当前操作系统、CPU/内存概况及已挂载工作区基础信息 |
-| | `tool:agent_chat` | 多 Agent 协同群聊与共享任务看板 |
+| | `tool:agent_chat` | **【已冻结 · 兼容/派单回执模式】** 多 Agent 协同群聊与共享任务看板；仅保留现有兼容与派单回执能力，不再新增群聊特性 |
 
 ### 5.3 日志治理与账本轮转
 
