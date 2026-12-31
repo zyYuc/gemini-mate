@@ -55,8 +55,9 @@ class RemoteSshEnhancementsTests(unittest.TestCase):
         self.assertIn("ControlPersist=60", argv)
         ctl_opts = [item for item in argv if item.startswith("ControlPath=")]
         self.assertEqual(len(ctl_opts), 1)
-        self.assertTrue(ctl_opts[0].endswith("/%C"))
-        ctl_dir = Path(ctl_opts[0].split("=", 1)[1]).parent
+        ctl_path = Path(ctl_opts[0].split("=", 1)[1])
+        self.assertEqual(ctl_path.name, "%C")
+        ctl_dir = ctl_path.parent
         self.assertTrue(ctl_dir.is_dir())
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(ctl_dir.stat().st_mode), 0o700)
@@ -84,14 +85,15 @@ class RemoteSshEnhancementsTests(unittest.TestCase):
         self.assertFalse(any(item.startswith("ControlPath=") for item in argv))
 
     def test_control_dir_falls_back_to_short_tmp_when_data_root_too_long(self) -> None:
+        if os.name != "posix":
+            self.skipTest("仅 POSIX 平台测试 /tmp ControlPath 长度回退")
         long_home = self.root / ("a" * 80) / "deep_geminimate_home"
         with patch.dict(os.environ, {"GEMINIMATE_HOME": str(long_home)}), patch("core.remote_ssh.IS_WINDOWS", False):
             ctl_dir = RemoteSshManager._control_dir()
         self.assertTrue(str(ctl_dir).startswith("/tmp/gm-ssh-"))
         self.assertLessEqual(len(str(ctl_dir)) + 41, 104)
         self.assertTrue(ctl_dir.is_dir())
-        if os.name == "posix":
-            self.assertEqual(stat.S_IMODE(ctl_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(ctl_dir.stat().st_mode), 0o700)
 
         short_base = Path(tempfile.mkdtemp(prefix="gm-", dir="/tmp"))
         self.addCleanup(shutil.rmtree, short_base, True)

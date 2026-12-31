@@ -30,7 +30,7 @@
 
 #### 方式 A：macOS 免编译安装包（推荐）
 
-1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.2.0-macOS.zip`。
+1. 打开 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.2.1-macOS.zip`。
 2. 双击解压后，将 `GeminiMate.app` 拖入 `~/Applications`（当前用户应用程序文件夹）或 `/Applications`。
 3. **首次启动建议走 Finder 放行**：本项目暂未购买 Apple Developer ID 公证证书，所以 macOS 可能提示“无法验证开发者”或“已损坏”。按住 `Control` 点击应用，选择 **打开**，再确认 **打开**。这不是文件损坏，而是 macOS 对互联网下载应用的首次检查。
 4. 如果仍被拦截，打开 **系统设置 → 隐私与安全性**，在“已阻止 GeminiMate”旁点击 **仍要打开**，输入登录密码并确认。
@@ -43,7 +43,7 @@
 
 #### 方式 B：Windows 独立桌面版（免装 Python）
 
-1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.2.0-Windows-x64.zip`，完整解压到任意目录。
+1. 前往 [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) 下载 `GeminiMate-v1.2.1-Windows-x64.zip`，完整解压到任意目录。
 2. 双击运行 **`GeminiMate.exe`**：
    - 因开源打包未购买付费数字签名，首次打开若弹出 Windows SmartScreen 提示，点 **「更多信息 → 仍要运行」** 即可。
    - 程序会自动拉起 `127.0.0.1:28890/mcp` 服务并优先以无地址栏独立应用窗打开 `http://127.0.0.1:8890/`，同时在右下角系统托盘常驻「只读保护 / 急停 / 退出」快捷菜单。

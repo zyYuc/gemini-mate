@@ -5,6 +5,25 @@ All notable changes to **GeminiMate** are documented in this file.
 
 ---
 
+## [v1.2.1] - 2026-12-31
+
+### Changes / 更新
+
+- The ledger counts nonzero exit codes as failures when calculating the failure rate. It rotates `events.jsonl` with an atomic rename at 20 MB by default.
+  台账按非零退出码识别失败，修正失败率统计。`events.jsonl` 默认达到 20 MB 时通过原子重命名归档。
+- `core.log` redacts sensitive values and uses `O_APPEND` to prevent gaps after truncation. The console can automatically delete or gzip old command logs.
+  `core.log` 对敏感信息脱敏，使用 `O_APPEND` 追加写入，避免截短后出现空洞。控制台可设置自动删除旧的长命令日志或用 gzip 压缩归档。
+- SSH reuses connections through `ControlMaster` on POSIX systems. Use `job_status`, `job_output`, and `job_kill` to manage remote background jobs with `ssh-` IDs.
+  POSIX 系统通过 `ControlMaster` 复用 SSH 连接。远程长任务可在后台运行，凭 `ssh-` 开头的编号查询状态、读取输出或终止任务。
+- Updated the Glass group chat and ledger pages. The chatroom remains available for compatibility and dispatch receipts. New chat features are on hold.
+  同步 Glass 群聊与台账页面。聊天室已标注冻结，保留现有功能和派单回执，不再新增群聊特性。
+- `scripts/gemini_web_dispatch.py` dispatches web tasks across multiple accounts. On macOS, `--auto-launch-profile` can start a Chrome profile when no browser is available.
+  `scripts/gemini_web_dispatch.py` 支持多账号网页派单。macOS 上没有可用浏览器时，可用 `--auto-launch-profile` 自动拉起指定的 Chrome 用户配置。
+- Fixed Windows test assumptions about response order and SSH paths. On macOS, all 159 tests passed and Swift compiled without warnings.
+  修正 Windows 测试对回复顺序和 SSH 路径的假设。macOS 本机 159 项回归测试全部通过，Swift 编译零告警。
+
+---
+
 ## [v1.2.0] - 2026-12-24
 
 ### Added & Improved / 新增与改进

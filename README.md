@@ -1,7 +1,7 @@
 # GeminiMate
 
-[![Version](https://img.shields.io/badge/release-v1.2.0-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
-[![Platform](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Web-1.2.0-1D1D1F.svg)](#quick-start)
+[![Version](https://img.shields.io/badge/release-v1.2.1-007AFF.svg)](https://github.com/zyYuc/gemini-mate/releases/latest)
+[![Platform](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Web-1.2.1-1D1D1F.svg)](#quick-start)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Stdlib%20Zero--Deps-34C759.svg)](#architecture)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
@@ -64,7 +64,7 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 
 ### Option 1: macOS Prebuilt App (Recommended)
 
-1. Download `GeminiMate-v1.2.0-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
+1. Download `GeminiMate-v1.2.1-macOS.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest).
 2. Double-click the archive and move `GeminiMate.app` into `~/Applications` or `/Applications`.
 3. **Do not double-click it first**: this project currently has no Apple Developer ID notarization. macOS may say “cannot verify the developer” or “is damaged”. In Finder, hold **Control**, click `GeminiMate.app`, choose **Open**, then confirm **Open**. This is macOS’s first-download security check; it does not mean the archive is corrupt.
 4. If macOS still blocks it, open **System Settings → Privacy & Security**, find the blocked GeminiMate message, click **Open Anyway**, enter your login password, and confirm.
@@ -77,7 +77,7 @@ Deep technical details, security boundaries, and local APIs are documented in [A
 
 ### Option 2: Windows Prebuilt Package (Zero Python Required)
 
-1. Download `GeminiMate-v1.2.0-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it to any folder.
+1. Download `GeminiMate-v1.2.1-Windows-x64.zip` from [GitHub Releases](https://github.com/zyYuc/gemini-mate/releases/latest) and extract it to any folder.
 2. Double-click `GeminiMate.exe` to start the local MCP server (`127.0.0.1:28890/mcp`) and automatically open the browser console (`http://127.0.0.1:8890/`), with a system tray icon for quick Read-Only / Halt / Quit controls.
    - *First-run Windows SmartScreen prompt*: because open-source builds are unsigned, click **More info → Run anyway** once.
    - *Sandbox note*: macOS `sandbox-exec` is unavailable on Windows; shell commands run directly via PowerShell/cmd while still guarded by workspace boundaries, secret hiding, and approval modes.

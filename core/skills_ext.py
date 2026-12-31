@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from . import __version__
 from .platform_compat import popen_group_kwargs, real_home_dir, safe_chmod, terminate_process_tree
 from .storage import data_root, load_json, save_json, update_config
 
@@ -985,7 +986,7 @@ class _StdioMcpClient:
         try:
             self._rpc(
                 "initialize",
-                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
+                {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": __version__}},
                 timeout=float(self.cfg.get("startup_timeout", 15.0)),
             )
             self._notify("notifications/initialized", {})
@@ -1126,7 +1127,7 @@ class _HttpMcpClient:
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": "initialize",
-                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
+                "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": __version__}},
             },
             timeout=float(self.cfg.get("startup_timeout", 15.0)),
         )
@@ -1378,7 +1379,7 @@ class _SseMcpClient:
             return
         self._rpc(
             "initialize",
-            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": "1.2.0"}},
+            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "GeminiMate", "version": __version__}},
             timeout=timeout,
         )
         self._notify("notifications/initialized", {})

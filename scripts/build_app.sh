@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(cd "$ROOT" && python3 -c 'from core import __version__; print(__version__)')"
 INSTALL_MODE="${1:-}"
 if [ "$INSTALL_MODE" = "--install" ]; then
   REAL_HOME="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || echo "$HOME")"
@@ -21,7 +22,7 @@ BIN="$MACOS_DIR/GeminiMate"
 
 mkdir -p "$MACOS_DIR" "$RES_DIR" "$RUNTIME_DIR/core" "$RUNTIME_DIR/ui"
 
-cat > "$PLIST" <<'PLIST'
+cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,9 +40,9 @@ cat > "$PLIST" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>1.2.0</string>
+  <string>$VERSION</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.2.0</string>
+  <string>$VERSION</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>

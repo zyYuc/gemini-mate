@@ -112,8 +112,10 @@ class CoreToolsTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
         self.assertEqual(len(lines), 3)
-        self.assertEqual(len(lines[1]["result"]["tools"]), 5)
-        self.assertIn("hello stdio", lines[2]["result"]["content"][0]["text"])
+        by_id = {item["id"]: item for item in lines}
+        self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "GeminiMate")
+        self.assertEqual(len(by_id[2]["result"]["tools"]), 5)
+        self.assertIn("hello stdio", by_id[3]["result"]["content"][0]["text"])
 
     def test_cli_http_entrypoint_and_sigterm_shutdown(self):
         def free_port() -> int:

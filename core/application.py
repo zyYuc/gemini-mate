@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .agent_chat import AgentChatManager
 from .auth_gateway import AuthGateway
 from .builtin_extensions import BUILTIN_CATEGORIES, BuiltinExtensions
@@ -1136,7 +1137,7 @@ class GeminiMateService:
                 result = {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": True}},
-                    "serverInfo": {"name": "GeminiMate", "version": "1.2.0"},
+                    "serverInfo": {"name": "GeminiMate", "version": __version__},
                     "instructions": self._build_instructions(),
                 }
             elif method == "notifications/initialized" or method.startswith("notifications/"):

@@ -17,6 +17,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 from typing import Any, Callable
 
+from . import __version__
 from .application import GeminiMateService
 from .platform_compat import LocalThreadingHTTPServer
 from .runtime_log import log_error, log_warn
@@ -608,7 +609,7 @@ def make_http_handler(service: GeminiMateService):
                 auth_info = {"type": auth_mode}
             return {
                 "name": "GeminiMate",
-                "version": "1.2.0",
+                "version": __version__,
                 "endpoint": "/mcp",
                 "protocolVersion": "2025-11-25",
                 "auth": auth_info,
