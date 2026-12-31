@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import tempfile
+import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from core.log_retention import LogRetention, find_managed_log
+from core.http_console import create_console_server
+from core.log_retention import LogRetention, find_managed_log, load_retention_config
 from core.application import GeminiMateService
 from core.remote_ssh import RemoteSshManager
+from core.storage import save_config
 from core.tools_core import CoreTools
 
 
@@ -127,6 +133,143 @@ class LogRetentionTests(unittest.TestCase):
                 result = service.tools.bash("echo generated")
             self.assertTrue(Path(result["full_log"]).is_file())
             schedule.assert_called_once_with()
+
+    def test_from_config_defaults_and_enabled_modes(self):
+        data_root = Path(self.temporary.name) / "data-cfg"
+        with patch.dict(os.environ, {"GEMINIMATE_HOME": str(data_root)}, clear=False):
+            cfg = load_retention_config()
+            self.assertEqual(cfg, {"enabled": False, "mode": "gzip", "max_age_days": 30, "max_files": 1000})
+            self.assertIsNone(LogRetention.from_config(self.log_dir))
+
+            save_config({"log_retention": {"enabled": True, "mode": "delete", "max_age_days": 14, "max_files": 50}})
+            retention = LogRetention.from_config(self.log_dir)
+            self.assertIsNotNone(retention)
+            self.assertEqual(retention.mode, "delete")
+            self.assertEqual(retention.max_age_days, 14)
+            self.assertEqual(retention.max_files, 50)
+
+    def test_gzip_mode_compresses_and_remains_readable(self):
+        name = self._log_name("bash", 21)
+        path = self.log_dir / name
+        payload = "compressed log line\n" * 400
+        path.write_text(payload, encoding="utf-8")
+        old = time.time() - 45 * 86400
+        os.utime(path, (old, old))
+
+        retention = LogRetention(self.log_dir, max_age_days=30, max_files=100, mode="gzip")
+        result = retention.run()
+        self.assertEqual(result["mode"], "gzip")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["compressed"], [f"{name}.gz"])
+        self.assertFalse(path.exists())
+        gz_path = self.log_dir / "archive" / f"{name}.gz"
+        self.assertTrue(gz_path.is_file())
+        self.assertGreater(result["freed_bytes"], 0)
+
+        located = find_managed_log(self.log_dir, name)
+        self.assertIsNotNone(located)
+        self.assertEqual(located.resolve(), gz_path.resolve())
+        located_gz = find_managed_log(self.log_dir, f"{name}.gz")
+        self.assertIsNotNone(located_gz)
+        self.assertEqual(located_gz.resolve(), gz_path.resolve())
+        with patch.dict(os.environ, {"GEMINIMATE_LOG_DIR": str(self.log_dir)}):
+            self.assertEqual(CoreTools.read_full_log(name), payload)
+            self.assertEqual(CoreTools.read_full_log(f"{name}.gz"), payload)
+
+    def test_delete_mode_respects_grace_period_and_protects_special_files(self):
+        now = 2_000_000_000.0
+        old_name = self._log_name("ssh", 31)
+        fresh_name = self._log_name("bash", 32)
+        sym_name = self._log_name("bash", 33)
+
+        old_path = self.log_dir / old_name
+        old_path.write_text("expired ssh log", encoding="utf-8")
+        os.utime(old_path, (now - 10 * 86400, now - 10 * 86400))
+
+        fresh_path = self.log_dir / fresh_name
+        fresh_path.write_text("active log", encoding="utf-8")
+        os.utime(fresh_path, (now - 10, now - 10))
+
+        target_file = Path(self.temporary.name) / "external.log"
+        target_file.write_text("do not delete", encoding="utf-8")
+        sym_path = self.log_dir / sym_name
+        sym_path.symlink_to(target_file)
+
+        core_log = self.log_dir / "core.log"
+        core_log.write_text("core runtime", encoding="utf-8")
+        os.utime(core_log, (now - 100 * 86400, now - 100 * 86400))
+        job_log = self.log_dir / "job-123-abcdef.log"
+        job_log.write_text("bg job", encoding="utf-8")
+        os.utime(job_log, (now - 100 * 86400, now - 100 * 86400))
+
+        retention = LogRetention(self.log_dir, max_age_days=1, max_files=1, mode="delete")
+        result = retention.run(now=now)
+        self.assertEqual(result["mode"], "delete")
+        self.assertEqual(result["deleted"], [old_name])
+        self.assertFalse(old_path.exists())
+        self.assertTrue(fresh_path.is_file())
+        self.assertTrue(core_log.is_file())
+        self.assertTrue(job_log.is_file())
+        self.assertTrue(sym_path.is_symlink())
+        self.assertTrue(target_file.is_file())
+
+    def test_http_console_log_retention_api(self):
+        workspace = Path(self.temporary.name) / "workspace-http"
+        workspace.mkdir()
+        data_root = Path(self.temporary.name) / "data-http"
+        old_name = self._log_name("bash", 41)
+        old_path = self.log_dir / old_name
+        old_path.write_text("old console test log\n" * 50, encoding="utf-8")
+        old_ts = time.time() - 40 * 86400
+        os.utime(old_path, (old_ts, old_ts))
+
+        with patch.dict(os.environ, {"GEMINIMATE_HOME": str(data_root), "GEMINIMATE_LOG_DIR": str(self.log_dir)}):
+            service = GeminiMateService(workspace)
+            self.addCleanup(service.shutdown)
+            server = create_console_server(service, "127.0.0.1", 0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def _get(path: str):
+                with opener.open(f"{base}{path}", timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            def _post(path: str, payload: dict):
+                req = urllib.request.Request(
+                    f"{base}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            code, pref_data = _get("/api/preferences")
+            self.assertEqual(code, 200)
+            self.assertEqual(pref_data["log_retention"]["mode"], "gzip")
+            self.assertEqual(pref_data["log_retention"]["preview"]["count"], 1)
+
+            code, saved = _post("/api/preferences", {
+                "log_retention": {"enabled": True, "mode": "gzip", "max_age_days": 15, "max_files": 200},
+            })
+            self.assertEqual(code, 200)
+            self.assertTrue(saved["log_retention"]["enabled"])
+            self.assertEqual(saved["log_retention"]["max_age_days"], 15)
+            self.assertIsNotNone(service.tools.log_retention)
+
+            code, prev_res = _post("/api/logs/retention", {"action": "preview"})
+            self.assertEqual(code, 200)
+            self.assertEqual(prev_res["result"]["count"], 1)
+
+            code, run_res = _post("/api/logs/retention", {"action": "run", "mode": "gzip"})
+            self.assertEqual(code, 200)
+            self.assertEqual(run_res["result"]["count"], 1)
+            self.assertEqual(run_res["result"]["compressed"], [f"{old_name}.gz"])
+            self.assertFalse(old_path.exists())
+            self.assertTrue((self.log_dir / "archive" / f"{old_name}.gz").is_file())
 
 
 if __name__ == "__main__":

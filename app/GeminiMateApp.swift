@@ -581,7 +581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 if let jsonData = try? JSONSerialization.data(withJSONObject: [target, path]),
                    let args = String(data: jsonData, encoding: .utf8) {
                     Task { @MainActor in
-                        self.webView.evaluateJavaScript("window.__gmPickedPath && window.__gmPickedPath(...\(args));", completionHandler: nil)
+                        _ = try? await self.webView.evaluateJavaScript("window.__gmPickedPath && window.__gmPickedPath(...\(args));")
                     }
                 }
             }

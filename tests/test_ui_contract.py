@@ -52,6 +52,7 @@ class UiContractTests(unittest.TestCase):
             "sidebarVersion", "btnRepoGithub", "sidebar-footer",
             "subagentCard", "chkSubagentEnabled", "chkSubagentWrite", "btnSaveSubagent",
             "chatStreamBox", "chatMsgInput", "btnCopyChatPrompt", "chat-avatar", "chat-bubble",
+            "logRetentionCard", "chkLogRetEnabled", "selLogRetMode", "btnLogRetPreview", "btnLogRetRun",
         ):
             self.assertIn(token, html_doc)
         self.assertNotIn("oauth_srv_active", html_doc)
@@ -72,7 +73,7 @@ class UiContractTests(unittest.TestCase):
             "/api/snapshots/diff", "/api/snapshots/restore", "/api/ledger",
             "/api/report", "/api/workspaces", "/api/agent-rules", "/api/tunnel",
             "/api/tunnel/snippet", "/api/tools", "/api/extensions", "/api/skills",
-            "/api/mcps", "/api/remote", "/api/subagent", "/api/chat", "/api/preferences", "/api/diagnostics",
+            "/api/mcps", "/api/remote", "/api/subagent", "/api/chat", "/api/preferences", "/api/logs/retention", "/api/diagnostics",
         ):
             self.assertIn(endpoint, html_doc)
 

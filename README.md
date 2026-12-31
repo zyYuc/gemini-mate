@@ -20,7 +20,7 @@ Think of an AI coding assistant as a renovation crew working inside your Mac: **
 ## Why GeminiMate?
 
 1. **Minimal 5-Tool Core + On-Demand Hub (Context-Window Efficiency)**
-   Traditional MCP setups dump dozens of verbose tool schemas into the AI's context window from turn one. GeminiMate exposes only **5 primary tools** by default—`read`, `write`, `edit`, `bash`, and `extension_hub`—keeping **12 built-in utilities**, local **Skills**, external **MCP servers**, and **Remote SSH** hosts folded until needed (or **pinned** to the top level with one click).
+   Traditional MCP setups dump dozens of verbose tool schemas into the AI's context window from turn one. GeminiMate exposes only **5 primary tools** by default—`read`, `write`, `edit`, `bash`, and `extension_hub`—keeping **16 built-in utilities**, local **Skills**, external **MCP servers**, and **Remote SSH** hosts folded until needed (or **pinned** to the top level with one click).
 2. **Single-`.app` Zero-CLI Experience**
    No background daemons to manage, no hand-edited `mcpServers` JSON, and no pip dependency conflicts. Double-clicking `GeminiMate.app` automatically initializes `~/.gemini-mate/runtime/`, locks folder permissions to `0700`/`0600`, starts the local console (`127.0.0.1:8890`) and MCP server (`127.0.0.1:28890`), and stays resident in the macOS menu bar.
 3. **Zero-Permission Companion Dock + Desktop Console (`⌘G`)**
@@ -48,7 +48,7 @@ flowchart LR
     Gateway --> Core["Minimal 5-Tool Python MCP Core"]
     Core <--> Guard["Ask / Auto / Bypass Guardrails & sandbox-exec"]
     Core <--> TM["File Time Machine & Plan B Fork Handoff"]
-    Core <--> ExtHub["Extension Hub (12 Builtins · Skills · External MCPs · SSH)"]
+    Core <--> ExtHub["Extension Hub (16 Builtins · Skills · External MCPs · SSH)"]
     Core <-->|"127.0.0.1:8890 HTTP + SSE"| Host["GeminiMate.app (Swift AppKit + WKWebView Vibrancy)"]
 ```
 
@@ -123,11 +123,11 @@ For step-by-step screenshots-free instructions covering every client and module,
 | | **Agent Rules** | One-time per-session `AGENTS.md` / `CLAUDE.md` injection toggle with built-in style & safety presets |
 | **Tunnel & Guard** | **Tunnel & Access** | **4×4 Entry × Auth matrix** (`Local Only`, `Quick Tunnel`, `Named Tunnel`, `External Gateway` × `URL Token`, `Bearer`, `Basic`, `OAuth 2.1 + PKCE`), local/public ping & setup guides |
 | | **Permissions** | **Ask** / **Auto** / **Bypass** (with `readOnlyHint: true` annotations), Workspace confinement & Secret hiding |
-| **Extensions** | **Tools** | Core 5 toggles, log fold threshold (`120` lines default), collapsible **12 Built-in Extensions** with 1-click pinning |
+| **Extensions** | **Tools** | Core 5 toggles, log fold threshold (`120` lines default), collapsible **16 Built-in Extensions** with 1-click pinning |
 | | **Skills** | Auto-discovers major agent skill directories (symlink-aware & grouped), batch toggles, `SKILL.md` editor, **Folder / GitHub** import |
 | | **External MCPs** | Read-only config discovery (disabled by default, URL secrets masked), `STDIO` / `HTTP` / `SSE`, JSON paste, per-tool pinning & **Browser OAuth 2.1** |
 | | **Remote Hosts** | Host cards with **Green / Red / Amber status lamps**, `~/.ssh/config` import, `SSH_ASKPASS` isolation (`0600`), Read-Only command whitelist |
-| **System** | **Preferences** | Instant `English` / `简体中文` switch, 4 themes, auto-start/tray/dock toggles, runtime health check & sanitized diagnostics |
+| **System** | **Preferences** | Instant `English` / `简体中文` switch, 4 themes, auto-start/tray/dock toggles, automatic long-log cleanup (`gzip`/`archive`/`delete`), runtime health check & sanitized diagnostics |
 
 ---
 
@@ -135,7 +135,8 @@ For step-by-step screenshots-free instructions covering every client and module,
 
 - **5 Top-Level Core Tools**: `read` (800-line default, binary-safe, dir listing), `write`, `edit` (strict match, auto-snapshot), `bash` (7200s max, `sandbox-exec`, auto-folded logs), `extension_hub` (`list` / `inspect` / `call`).
 - **2 Conditional On-Demand Gateways** *(shown automatically when enabled items exist)*: `skills` (`list` / `search` / `read`) and `external_mcp` (`list` / `search` / `inspect` / `call`).
-- **12 Built-in Extensions** *(under `extension_hub` or pinned)*: `view_image`, `preview_image_grid`, `read_doc` (PDF/DOCX/XLSX/PPTX), `search_text`, `list_files`, `code_outline`, `read_symbol`, `read_batch`, `git_ops`, `read_folded_log`, `project_memory`, `sys_info`.
+- **16 Built-in Extensions** *(under `extension_hub` or pinned)*: `view_image`, `preview_image_grid`, `read_doc` (PDF/DOCX/XLSX/PPTX), `search_text`, `list_files`, `code_outline`, `read_symbol`, `read_batch`, `git_ops`, `read_folded_log`, `project_memory`, `sys_info`, `job_status`, `job_output`, `job_kill`, `agent_chat`.
+- **Log & Ledger Governance**: `events.jsonl` auto-rotates atomically at `20 MB` (`0600`), `core.log` records redacted key lifecycle/error events with `5 MB` auto-truncation, and folded `bash`/`ssh` logs support optional `gzip` / `archive` / `delete` cleanup in Preferences.
 
 ---
 

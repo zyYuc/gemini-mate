@@ -86,9 +86,9 @@
 | `~/.gemini-mate/workspaces.json` | 主工作区及 `@别名` 挂载配置 | `0600` |
 | `~/.gemini-mate/secrets.json` | URL Token、Bearer 密钥、Basic PBKDF2 加盐哈希、OAuth 签名密钥 | 目录 `0700`、文件 `0600` |
 | `~/.gemini-mate/remote_secrets.json` | Remote SSH 密码与私钥口令（独立隔离存储） | `0600` |
-| `~/.gemini-mate/events.jsonl` | 本地活动流水与账本数据（自动脱敏密钥并按 20MB 轮转） | `0600` |
+| `~/.gemini-mate/events.jsonl` | 本地活动流水与账本数据（自动脱敏密钥；超过 20MB 时原子轮转为 `events-YYYYMMDD-HHMMSS-<短随机>.jsonl`，权限 `0600`） | `0600` |
 | `~/.gemini-mate/snapshots/` | 文件时光机 SHA-256 去重底片快照 | `0700` |
-| `~/.gemini-mate/logs/` | `bash` 与 Remote SSH 超长输出完整折叠日志 | `0700` |
+| `~/.gemini-mate/logs/` | `bash`/SSH 超长折叠日志（支持 `archive`/`gzip`/`delete` 自动清理）与脱敏运行日志 `core.log`（5MB 自截断保护） | `0700` |
 | `~/.gemini-mate/runtime/` | 隔离 Python 虚拟环境与可选 `cloudflared` 二进制 | `0700` |
 
 ### 6.2 本地控制台核心 REST / SSE 接口（`127.0.0.1:8890`）
@@ -104,4 +104,4 @@
 | `/api/workspaces` & `/api/agent-rules` | `GET` / `POST` | 管理主工作区、`@别名` 挂载及 `AGENTS.md` / `CLAUDE.md` |
 | `/api/tunnel` & `/api/tunnel/snippet` | `GET` / `POST` | 切换 4×4 配置、启停隧道、测速及生成客户端连接片段 |
 | `/api/tools` / `/api/extensions` / `/api/skills` / `/api/mcps` / `/api/remote` | `GET` / `POST` | 管理工具开关、置顶、Skill、外部 MCP（含 OAuth 登录）及 Remote SSH 主机 |
-| `/api/preferences` & `/api/diagnostics` | `GET` / `POST` | 热切换语言与主题 / 导出脱敏诊断包 |
+| `/api/preferences` / `/api/logs/retention` & `/api/diagnostics` | `GET` / `POST` | 热切换语言与主题、配置或预览/执行长日志清理 / 导出脱敏诊断包 |

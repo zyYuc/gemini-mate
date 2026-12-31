@@ -19,7 +19,9 @@ from typing import Any
 from . import __version__
 from .application import GeminiMateService
 from .auth_gateway import AuthConfigError
+from .log_retention import LogRetention, load_retention_config, normalize_retention_config
 from .platform_compat import LocalThreadingHTTPServer, pick_path_dialog, sandbox_supported
+from .runtime_log import log_error
 from .storage import data_root, load_config, update_config
 from .tunnel_manager import TunnelError
 from .workspace import WorkspaceError
@@ -80,6 +82,29 @@ def _local_browser_url_allowed(value: str | None, port: int) -> bool:
         return False
 
 
+def _log_dir() -> Path:
+    return Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
+
+
+def _log_retention_payload(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    cfg = normalize_retention_config((config or load_config()).get("log_retention"))
+    retention = LogRetention(
+        _log_dir(),
+        max_age_days=cfg["max_age_days"],
+        max_files=cfg["max_files"],
+        mode=cfg["mode"],
+    )
+    preview = retention.preview()
+    return {
+        **cfg,
+        "preview": {
+            "count": int(preview.get("count", 0)),
+            "total_bytes": int(preview.get("total_bytes", 0)),
+            "candidates": preview.get("candidates", [])[:20],
+        },
+    }
+
+
 def _runtime_status(service: GeminiMateService) -> dict[str, Any]:
     runtime_dir = data_root() / "runtime"
     return {
@@ -126,7 +151,9 @@ def build_console_state(service: GeminiMateService) -> dict[str, Any]:
             "language": config.get("language", "zh-CN"),
             "theme": config.get("theme", "cupertino-light"),
             **(config.get("preferences") or {}),
+            "log_retention": normalize_retention_config(config.get("log_retention")),
         },
+        "log_retention": _log_retention_payload(config),
         "runtime": _runtime_status(service),
     }
 
@@ -202,6 +229,7 @@ def make_console_handler(service: GeminiMateService):
             try:
                 self._handle_get()
             except Exception as error:
+                log_error("http_console", f"GET {self.path} 未捕获异常", error=error)
                 self._send(500, {"error": str(error)})
 
         def _handle_get(self) -> None:
@@ -344,6 +372,21 @@ def make_console_handler(service: GeminiMateService):
                     "mcps": service.mcps.list_servers(),
                     "remote_hosts": service.remote.list_hosts(),
                     "subagent": service.subagent.status(),
+                })
+                return
+            if route == "/api/preferences":
+                cfg = load_config()
+                lr_payload = _log_retention_payload(cfg)
+                self._send(200, {
+                    "ok": True,
+                    "preferences": {
+                        "language": cfg.get("language", "zh-CN"),
+                        "theme": cfg.get("theme", "cupertino-light"),
+                        **(cfg.get("preferences") or {}),
+                        "log_retention": normalize_retention_config(cfg.get("log_retention")),
+                    },
+                    "log_retention": lr_payload,
+                    "runtime": _runtime_status(service),
                 })
                 return
             if route == "/api/diagnostics":
@@ -735,11 +778,54 @@ def make_console_handler(service: GeminiMateService):
                             if key in body:
                                 prefs[key] = bool(body[key])
                         cfg["preferences"] = prefs
+                        if "log_retention" in body:
+                            incoming = body.get("log_retention")
+                            if not isinstance(incoming, dict):
+                                raise ValueError("log_retention 必须是 JSON 对象")
+                            merged_lr = {**normalize_retention_config(cfg.get("log_retention")), **incoming}
+                            cfg["log_retention"] = normalize_retention_config(merged_lr, strict_mode=True)
                         return cfg
 
                     cfg = update_config(update_preferences)
+                    service.tools.reload_log_retention()
                     prefs = cfg["preferences"]
-                    self._send(200, {"ok": True, "preferences": {"language": cfg["language"], "theme": cfg["theme"], **prefs}, "runtime": _runtime_status(service)})
+                    lr_payload = _log_retention_payload(cfg)
+                    self._send(200, {
+                        "ok": True,
+                        "preferences": {
+                            "language": cfg["language"],
+                            "theme": cfg["theme"],
+                            **prefs,
+                            "log_retention": normalize_retention_config(cfg.get("log_retention")),
+                        },
+                        "log_retention": lr_payload,
+                        "runtime": _runtime_status(service),
+                    })
+                    return
+
+                if route == "/api/logs/retention":
+                    action = str(body.get("action") or "preview").strip().lower()
+                    if action not in {"preview", "run"}:
+                        raise ValueError("不支持的日志清理操作，仅支持 preview 或 run")
+                    base_cfg = load_retention_config()
+                    merged_cfg = dict(base_cfg)
+                    for field in ("mode", "max_age_days", "max_files"):
+                        if field in body and body[field] is not None:
+                            merged_cfg[field] = body[field]
+                    effective = normalize_retention_config(merged_cfg, strict_mode=True)
+                    retention = LogRetention(
+                        _log_dir(),
+                        max_age_days=effective["max_age_days"],
+                        max_files=effective["max_files"],
+                        mode=effective["mode"],
+                    )
+                    result = retention.preview() if action == "preview" else retention.run()
+                    self._send(200, {
+                        "ok": True,
+                        "action": action,
+                        "result": result,
+                        "log_retention": _log_retention_payload(),
+                    })
                     return
 
                 if route == "/api/pick-folder":
@@ -752,6 +838,7 @@ def make_console_handler(service: GeminiMateService):
             except (AuthConfigError, TunnelError, WorkspaceError, PermissionError, ValueError) as error:
                 self._send(400, {"error": str(error)})
             except Exception as error:
+                log_error("http_console", f"POST {route} 未捕获异常", error=error)
                 self._send(500, {"error": str(error)})
 
     return ConsoleHandler

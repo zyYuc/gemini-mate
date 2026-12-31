@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from .application import GeminiMateService
 from .platform_compat import LocalThreadingHTTPServer
+from .runtime_log import log_error, log_warn
 from .storage import data_root
 
 
@@ -120,6 +121,7 @@ def serve_stdio(service: GeminiMateService) -> None:
         try:
             resp = service.handle_jsonrpc(msg)
         except Exception as error:
+            log_error("mcp", f"stdio 请求未捕获异常 method={msg.get('method')}", error=error)
             resp = service._error(msg.get("id"), -32603, str(error))
         finally:
             service.set_caller_context()
@@ -380,6 +382,7 @@ class StdioHttpBridge:
                     break
                 except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError) as error:
                     if _is_timeout_error(error):
+                        log_warn("mcp", f"stdio->http 桥接请求超时 method={method}", error=error)
                         if message.get("id") is not None:
                             return GeminiMateService._error(
                                 message.get("id"),
@@ -429,6 +432,7 @@ def serve_stdio_bridge(
         try:
             resp = bridge.handle_message(msg)
         except Exception as error:
+            log_error("mcp", f"stdio 桥接未捕获异常 method={msg.get('method')}", error=error)
             resp = GeminiMateService._error(msg.get("id"), -32603, str(error))
         if resp is not None:
             bridge._write_message(resp)
@@ -818,6 +822,7 @@ def make_http_handler(service: GeminiMateService):
                             try:
                                 result_box["response"] = service.handle_jsonrpc(message)
                             except Exception as exc:
+                                log_error("mcp", f"HTTP SSE 工具调用未捕获异常 method={message.get('method')}", error=exc)
                                 result_box["response"] = service._error(message.get("id"), -32603, str(exc))
                             finally:
                                 service.set_caller_context()
@@ -897,6 +902,10 @@ def make_http_handler(service: GeminiMateService):
                     response = service.handle_jsonrpc(message)
             except (ValueError, json.JSONDecodeError):
                 self.send_error(400)
+                return
+            except Exception as error:
+                log_error("mcp", f"HTTP POST /mcp 未捕获异常", error=error)
+                self._send_json(500, service._error(None, -32603, str(error)))
                 return
             headers: dict[str, str] = {}
             if message.get("method") == "initialize" and response is not None and "result" in response:

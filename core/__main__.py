@@ -10,6 +10,7 @@ import threading
 
 from .application import GeminiMateService
 from .mcp_server import http_server, serve_stdio, serve_stdio_bridge
+from .runtime_log import log_info, log_warn
 
 
 def _ensure_utf8_stdio() -> None:
@@ -37,12 +38,15 @@ def main() -> None:
 
     if arguments.stdio:
         if arguments.standalone or arguments.workspace:
+            log_info("core", f"启动 stdio 独立内核 pid={os.getpid()} mcp_port={arguments.port} console_port={arguments.console_port}")
             service = GeminiMateService(arguments.workspace, mcp_port=arguments.port, console_port=arguments.console_port)
             try:
                 serve_stdio(service)
             finally:
                 service.shutdown()
+                log_info("core", f"stdio 独立内核已退出 pid={os.getpid()}")
             return
+        log_info("core", f"启动 stdio 桥接内核 pid={os.getpid()} mcp_port={arguments.port} console_port={arguments.console_port}")
         serve_stdio_bridge(
             mcp_port=arguments.port,
             console_port=arguments.console_port,
@@ -51,6 +55,7 @@ def main() -> None:
         )
         return
 
+    log_info("core", f"启动 HTTP 内核 pid={os.getpid()} host={arguments.host} mcp_port={arguments.port} console_port={arguments.console_port}")
     service = GeminiMateService(arguments.workspace, mcp_port=arguments.port, console_port=arguments.console_port)
 
     from .http_console import create_console_server
@@ -59,6 +64,7 @@ def main() -> None:
     console = create_console_server(service, "127.0.0.1", arguments.console_port, mcp_port=arguments.port)
 
     def _graceful_exit(_signum, _frame):
+        log_info("core", f"收到退出信号 signal={_signum}，正在关闭内核 pid={os.getpid()}")
         service.shutdown()
         threading.Thread(target=console.shutdown, daemon=True).start()
         threading.Thread(target=mcp.shutdown, daemon=True).start()
@@ -74,7 +80,7 @@ def main() -> None:
             try:
                 service.tunnel.start()
             except Exception as error:
-                print(f"geminimate-tunnel: 未能自动拉起隧道（{error}）", flush=True)
+                log_warn("tunnel", "启动时未能自动拉起隧道", error=error)
 
         threading.Thread(target=_auto_start_tunnel, name="geminimate-tunnel-boot", daemon=True).start()
 
@@ -82,6 +88,7 @@ def main() -> None:
         console.serve_forever()
     finally:
         service.shutdown()
+        log_info("core", f"HTTP 内核已停止 pid={os.getpid()}")
 
 
 if __name__ == "__main__":

@@ -232,7 +232,7 @@ open ~/Applications/GeminiMate.app
 ### 扩展生态组
 
 8. **工具设置（Tools）**
-   - 管理顶层 5 工具开关（`read` 恒定开启不可禁用）、超长命令行日志自动折叠阈值（默认 `120` 行）、`tasks/todo.md` 工作流引导开关，以及把 **12 项内置扩展** 一键 **置顶（Pin）** 到顶层。
+   - 管理顶层 5 工具开关（`read` 恒定开启不可禁用）、超长命令行日志自动折叠阈值（默认 `120` 行）、`tasks/todo.md` 工作流引导开关，以及把 **16 项内置扩展** 一键 **置顶（Pin）** 到顶层。
 9. **Skill 管理（Skills）**
    - 自动扫描本机已安装的通用技能目录（支持 Claude、Codex、Gemini 等目录及软链接追踪，自动按同系列分组折叠）。
    - 支持开关控制、点击查看或内联编辑 `SKILL.md`、从 **本地文件夹** 批量导入，以及输入 `owner/repo` 或 `/tree/...` 链接直接从 **GitHub 导入**。
@@ -252,6 +252,7 @@ open ~/Applications/GeminiMate.app
     - 即时热切换 `简体中文` / `English`。
     - 4 套磨砂玻璃主题切换：`Cupertino 极简浅`（默认）、`温润纸感`、`北欧雾霭浅`、`原生深色`。
     - 启动即开启核心服务、关闭窗口退驻菜单栏、跟随 `Gemini.app` 自动磁吸等开关。
+    - **长日志自动清理**设置卡片：支持开关、清理模式（`gzip` 压缩归档 / `archive` 原样归档 / `delete` 删除）、保留天数、最多保留份数，以及非阻塞的「预览候选」与「立即清理」按钮。
     - 内置环境体检面板（显示 Python、venv、`cloudflared`、`sandbox-exec` 状态）与 **一键复制脱敏诊断包**（已自动抹除全部密钥与本机用户名，方便反馈 Issue）。
 
 ---
@@ -266,11 +267,11 @@ open ~/Applications/GeminiMate.app
 | `write` | 新建文件或整文件覆写；执行前自动触发「文件时光机」保留底片。 |
 | `edit` | 精准局部替换（严格匹配 `old_string` -> `new_string`，找不到或多处歧义时拒绝猜测）；修改前自动留底片。 |
 | `bash` | 在主工作区根目录执行 Shell 命令（单次上限 `7200s`，支持 `sandbox-exec` 沙盒、长输出自动折叠并把原稿落盘 `~/.gemini-mate/logs/`）。 |
-| `extension_hub` | 扩展总闸，通过 `action`: `list` / `inspect` / `call` 按需发现并调用 12 项内置实用工具及 Remote SSH 主机。 |
+| `extension_hub` | 扩展总闸，通过 `action`: `list` / `inspect` / `call` 按需发现并调用 16 项内置实用工具及 Remote SSH 主机。 |
 | `skills` | *(仅当启用了 Skill 时出现)* 支持 `list` / `search` / `read`，读取本地 Skill 的 `SKILL.md` 操作指南。 |
 | `external_mcp` | *(仅当启用了外部 MCP 时出现)* 支持 `list` / `search` / `inspect` / `call`，统一走权限闸门与账本记录。 |
 
-### 5.2 12 项内置实用扩展（通过 `extension_hub` 调用或置顶直调）
+### 5.2 16 项内置实用扩展（通过 `extension_hub` 调用或置顶直调）
 
 | 分类 | 工具 ID | 功能说明 |
 | :--- | :--- | :--- |
@@ -283,9 +284,19 @@ open ~/Applications/GeminiMate.app
 | | `tool:read_symbol` | 按函数名/类名精准直读对应代码块（配合 `code_outline` 极大节省 Token） |
 | | `tool:read_batch` | 一次性批量读取多个文件片段，总字符超限时明确标记截断状态 |
 | **版本与日志** | `tool:git_ops` | 受控只读 Git 查看（`status` / `diff` / `log` / `show` / `branch`），严禁危险写入参数 |
-| | `tool:read_folded_log` | 按行号或末尾倒序读取被 `bash` / SSH 折叠存盘的完整长日志 |
+| | `tool:read_folded_log` | 按行号或末尾倒序读取被 `bash` / SSH 折叠存盘的完整长日志（兼容活动 `.log`、`archive/*.log` 与 `archive/*.log.gz`） |
+| | `tool:job_status` | 查询后台 `bash` 任务运行状态、PID、退出码与耗时 |
+| | `tool:job_output` | 按行号切片或倒序读取后台 `bash` 任务输出日志 |
+| | `tool:job_kill` | 终止运行中的后台 `bash` 任务及其进程组 |
 | **记忆与环境** | `tool:project_memory` | 读写当前项目工作区持久化的结构化备忘（如常用命令、架构约定） |
 | | `tool:sys_info` | 查看当前操作系统、CPU/内存概况及已挂载工作区基础信息 |
+| | `tool:agent_chat` | 多 Agent 协同群聊与共享任务看板 |
+
+### 5.3 日志治理与账本轮转
+
+- **`events.jsonl` 自动轮转**：账本文件达到 `20 MB` 阈值时，原子归档为同目录 `events-YYYYMMDD-HHMMSS-<短随机>.jsonl`（权限 `0600`），并新建干净的 `events.jsonl`，不丢失当前写入事件。
+- **`core.log` 轻量运行日志**：仅记录关键节点（内核启停、隧道启停与异常重连、MCP/HTTP 未捕获异常或超时），自动脱敏密钥并内置 `5 MB` 超限原地自截断保护。
+- **长日志自动清理**：在「软件设置 → 长日志自动清理」中可配置 `gzip`（压缩归档并删除原文件释放空间）、`archive`（原样移动归档）或 `delete`（直接删除），默认关闭；仅处理超过 60 秒写入宽限期的 `bash-*`/`ssh-*` 折叠日志，绝不触碰 `core.log`、`job-*` 或符号链接。
 
 ---
 
