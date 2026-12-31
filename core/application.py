@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -277,11 +278,12 @@ REMOTE_SSH_INPUT_SCHEMA: dict[str, Any] = {
         "action": {
             "type": "string",
             "enum": ["list", "run", "test", "wait_reachable"],
-            "description": "list 列出已启用远程主机、run 在远端执行命令（支持备用地址自动切换）、test 探测连接状态、wait_reachable 轮询等待主机恢复可达。",
+            "description": "list 列出已启用远程主机、run 在远端执行命令（支持备用地址自动切换与 background 后台长任务）、test 探测连接状态、wait_reachable 轮询等待主机恢复可达。",
         },
         "host": {"type": "string", "description": "远程主机别名（action=run 或 wait_reachable 时必填，action=test 时可选）。"},
         "command": {"type": "string", "description": "action=run 时必填：要在远端主机执行的命令。"},
-        "timeout": {"type": "integer", "minimum": 2, "maximum": 240, "description": "等待命令结束或等待可达的秒数，run 默认 30 秒、wait_reachable 默认 180 秒，最多 240 秒。"},
+        "background": {"type": "boolean", "description": "可选，默认 false；设为 true 时在后台运行并立即返回 ssh- 前缀 job_id（超时上限放宽至 1800 秒），用 extension_hub 调用 tool:job_status / tool:job_output / tool:job_kill 管理。"},
+        "timeout": {"type": "integer", "minimum": 2, "maximum": 1800, "description": "等待命令结束或等待可达的秒数；同步模式最多 240 秒（run 默认 30 秒、wait_reachable 默认 180 秒），background=true 后台模式最多 1800 秒。"},
         "interval": {"type": "integer", "minimum": 2, "maximum": 30, "description": "action=wait_reachable 时的探测间隔秒数，默认 5 秒。"},
     },
     "required": ["action"],
@@ -394,6 +396,7 @@ class GeminiMateService:
             self.tools,
             chat=self.chat,
             caller_context_getter=self.get_caller_context,
+            remote=self.remote,
         )
         self.extension_hub = ExtensionHub(self.workspace, self.guard, self.ledger, self.remote, builtins=self.builtins)
         self.mcp_port = mcp_port
@@ -404,6 +407,7 @@ class GeminiMateService:
 
     def shutdown(self) -> None:
         self.guard.interrupt_running()
+        self.remote.shutdown()
         self.tunnel.stop()
         for client in list(self.mcps.clients.values()):
             client.close()
@@ -768,6 +772,54 @@ class GeminiMateService:
             command = str(arguments.get("command") or "")
             if not host:
                 raise ValueError("action=run 必须指定远程主机别名 host")
+            background = bool(arguments.get("background", False))
+            if background:
+                timeout = int(arguments.get("timeout") or 1800)
+                event_id = uuid.uuid4().hex
+                workspace_str = str(self.workspace.root) if self.workspace.root else None
+                record_ready = threading.Event()
+                record_failed = False
+
+                def _on_complete(info: dict[str, Any]) -> None:
+                    record_ready.wait(timeout=5.0)
+                    if record_failed:
+                        return
+                    full_log_val = info.get("full_log")
+                    self.ledger.update(event_id, {
+                        "duration_ms": max(1, int(info.get("duration_ms") or 0)),
+                        "exit_code": info.get("exit_code"),
+                        "timed_out": bool(info.get("timed_out")),
+                        "used_fallback": bool(info.get("used_fallback")),
+                        "status": info.get("ledger_status") or "unknown",
+                        "full_log": Path(str(full_log_val)).name if full_log_val else info.get("log_file"),
+                        "denied": False,
+                    })
+
+                result = self.remote.run_command(
+                    host,
+                    command,
+                    timeout=timeout,
+                    background=True,
+                    on_complete=_on_complete,
+                )
+                try:
+                    event = self.ledger.record({
+                        "event_id": event_id,
+                        "tool": "remote_ssh",
+                        "target": f"[background:{result['job_id']}] {host}: {command}",
+                        "workspace": workspace_str,
+                        "duration_ms": 0,
+                        "status": "running",
+                        "full_log": result.get("log_file"),
+                        "denied": False,
+                    })
+                    result["event"] = event
+                except Exception:
+                    record_failed = True
+                    raise
+                finally:
+                    record_ready.set()
+                return result
             timeout = int(arguments.get("timeout") or 30)
             result = self.remote.run_command(host, command, timeout=timeout)
             rc = result.get("exit_code")

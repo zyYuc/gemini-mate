@@ -264,6 +264,94 @@ class WebDispatchTests(unittest.TestCase):
                 self.assertEqual(result["boundary_ok"], valid)
                 self.assertEqual(result["ok"], valid)
 
+    def test_auto_launch_profile_skips_when_online_browser_available(self):
+        cfg = dispatch.DispatchConfig(
+            task_id="T-ONLINE",
+            instruction="test",
+            workdir=self.work,
+            mode=dispatch.DispatchMode.READONLY,
+            allow_files=(),
+            preferred_browser=None,
+            exclude_browsers=(),
+            gm_base_url=self.base,
+            browse_bin=str(self.binary),
+            lock_dir=self.locks,
+            wait_slot_seconds=0,
+            timeout_seconds=0,
+            keep_tab=False,
+            keep_room=False,
+            auto_launch_profile="Profile 2",
+            launch_wait_seconds=5,
+        )
+        with patch.object(dispatch, "online_browsers", return_value=["one"]), \
+                patch.object(dispatch, "launch_chrome_profile") as launcher:
+            slot = dispatch.acquire_browser_slot(cfg)
+            self.addCleanup(slot.release)
+        self.assertEqual(slot.browser_id, "one")
+        launcher.assert_not_called()
+
+    def test_auto_launch_profile_launches_once_and_acquires_after_reconnect(self):
+        cfg = dispatch.DispatchConfig(
+            task_id="T-LAUNCH",
+            instruction="test",
+            workdir=self.work,
+            mode=dispatch.DispatchMode.READONLY,
+            allow_files=(),
+            preferred_browser=None,
+            exclude_browsers=(),
+            gm_base_url=self.base,
+            browse_bin=str(self.binary),
+            lock_dir=self.locks,
+            wait_slot_seconds=0,
+            timeout_seconds=0,
+            keep_tab=False,
+            keep_room=False,
+            auto_launch_profile="Profile 2",
+            launch_wait_seconds=5,
+        )
+        states = iter([[], [], ["two"]])
+        with patch.object(dispatch, "online_browsers", side_effect=lambda _b: next(states)), \
+                patch.object(dispatch.sys, "platform", "darwin"), \
+                patch.object(dispatch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sp_run, \
+                patch.object(dispatch.time, "sleep"):
+            slot = dispatch.acquire_browser_slot(cfg)
+            self.addCleanup(slot.release)
+        self.assertEqual(slot.browser_id, "two")
+        sp_run.assert_called_once()
+        cmd = sp_run.call_args[0][0]
+        self.assertEqual(cmd, [
+            "open", "-na", "Google Chrome", "--args",
+            "--profile-directory=Profile 2", "--no-first-run",
+        ])
+
+    def test_auto_launch_profile_timeout_does_not_relaunch(self):
+        cfg = dispatch.DispatchConfig(
+            task_id="T-TIMEOUT",
+            instruction="test",
+            workdir=self.work,
+            mode=dispatch.DispatchMode.READONLY,
+            allow_files=(),
+            preferred_browser=None,
+            exclude_browsers=(),
+            gm_base_url=self.base,
+            browse_bin=str(self.binary),
+            lock_dir=self.locks,
+            wait_slot_seconds=0,
+            timeout_seconds=0,
+            keep_tab=False,
+            keep_room=False,
+            auto_launch_profile="Default",
+            launch_wait_seconds=2,
+        )
+        clock = iter([100.0, 100.0, 100.5, 101.0, 102.5])
+        with patch.object(dispatch, "online_browsers", return_value=[]), \
+                patch.object(dispatch, "launch_chrome_profile", return_value=True) as launcher, \
+                patch.object(dispatch.time, "monotonic", side_effect=lambda: next(clock, 200.0)), \
+                patch.object(dispatch.time, "sleep"):
+            with self.assertRaises(TimeoutError):
+                dispatch.acquire_browser_slot(cfg)
+        launcher.assert_called_once_with("Default")
+
 
 if __name__ == "__main__":
     unittest.main()

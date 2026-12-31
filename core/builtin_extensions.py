@@ -27,6 +27,7 @@ from .events import EventBus
 from .guard import Guard
 from .ledger import Ledger
 from .platform_compat import safe_chmod
+from .remote_ssh import RemoteSshManager
 from .storage import data_root, load_config, update_config
 from .time_machine import TimeMachine
 from .tools_core import CoreTools
@@ -443,13 +444,13 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "id": "tool:job_status",
         "name": "job_status",
         "category": "memory_sys",
-        "description": "查询 bash(background=true) 启动的后台任务状态（不传 job_id 时返回全部任务列表）",
-        "description_en": "Check status of background bash jobs started with bash(background=true)",
+        "description": "查询本地 bash(background=true) 与远程 remote_ssh(background=true) 后台任务状态（不传 job_id 时合并返回全部任务列表）",
+        "description_en": "Check status of local bash and remote SSH background jobs (lists all jobs when job_id is omitted)",
         "read_only": True,
         "inputSchema": {
             "type": "object",
             "properties": {
-                "job_id": {"type": "string", "description": "可选：指定后台任务 ID；省略则列出所有后台任务。"},
+                "job_id": {"type": "string", "description": "可选：指定后台任务 ID（本地 job-* 或远程 ssh-*）；省略则合并列出所有后台任务。"},
             },
         },
     },
@@ -457,13 +458,13 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "id": "tool:job_output",
         "name": "job_output",
         "category": "memory_sys",
-        "description": "查看后台 bash 任务的标准输出日志（默认返回最后 80 行，也可用 offset/limit 切片）",
-        "description_en": "Read output logs of a background bash job (tail lines or offset/limit slice)",
+        "description": "查看本地 bash 或远程 SSH（ssh- 前缀）后台任务的输出日志（默认返回最后 80 行，也可用 offset/limit 切片）",
+        "description_en": "Read output logs of a local bash or remote SSH background job (tail lines or offset/limit slice)",
         "read_only": True,
         "inputSchema": {
             "type": "object",
             "properties": {
-                "job_id": {"type": "string", "description": "必填：后台任务 ID。"},
+                "job_id": {"type": "string", "description": "必填：后台任务 ID（本地 job-* 或远程 ssh-*）。"},
                 "tail_lines": {"type": "integer", "minimum": 1, "maximum": 300, "description": "返回末尾行数，默认 80。"},
                 "offset": {"type": "integer", "minimum": 1, "description": "可选：从第几行开始读取。"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 300, "description": "可选：配合 offset 读取的行数上限。"},
@@ -475,13 +476,13 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "id": "tool:job_kill",
         "name": "job_kill",
         "category": "memory_sys",
-        "description": "终止正在运行的后台 bash 任务进程树",
-        "description_en": "Terminate a running background bash job process tree",
+        "description": "终止正在运行的本地 bash 或远程 SSH（ssh- 前缀）后台任务进程树",
+        "description_en": "Terminate a running local bash or remote SSH background job process tree",
         "read_only": False,
         "inputSchema": {
             "type": "object",
             "properties": {
-                "job_id": {"type": "string", "description": "必填：要终止的后台任务 ID。"},
+                "job_id": {"type": "string", "description": "必填：要终止的后台任务 ID（本地 job-* 或远程 ssh-*）。"},
             },
             "required": ["job_id"],
         },
@@ -490,8 +491,8 @@ BUILTIN_SPECS: list[dict[str, Any]] = [
         "id": "tool:agent_chat",
         "name": "agent_chat",
         "category": "memory_sys",
-        "description": "多网页/跨客户端 AI 实时群聊协作台：支持稳定身份去重与 4 态在线状态、@提及定向唤醒（大幅省步数）、幂等发送、跳过历史、共享任务看板与文件范围冲突检测",
-        "description_en": "Real-time multi-agent chatroom & task board across web & desktop MCP clients with stable agent_id, presence states, @mention routing, idempotent send, and file overlap warnings",
+        "description": "【已冻结 · 兼容/派单回执模式】建议仅用于网页派单完工回执，不再新增群聊特性。保留全部房间、看板与消息回执能力。",
+        "description_en": "[Frozen - Compatibility/Dispatch Receipt Mode] Recommended only for web dispatch completion receipts; no new group-chat features will be added.",
         "read_only": True,
         "inputSchema": {
             "type": "object",
@@ -584,6 +585,7 @@ class BuiltinExtensions:
         tools: CoreTools,
         chat: AgentChatManager | None = None,
         caller_context_getter: Callable[[], dict[str, str]] | None = None,
+        remote: RemoteSshManager | None = None,
     ) -> None:
         self.workspace = workspace
         self.guard = guard
@@ -592,6 +594,7 @@ class BuiltinExtensions:
         self.tools = tools
         self.chat = chat if chat is not None else AgentChatManager(guard, ledger, EventBus())
         self._caller_context_getter = caller_context_getter
+        self.remote = remote
         self._mem_lock = threading.Lock()
 
     @staticmethod
@@ -1306,18 +1309,42 @@ class BuiltinExtensions:
 
     def _job_status(self, args: dict[str, Any]) -> dict[str, Any]:
         job_id = str(args.get("job_id") or "").strip() or None
-        return self.tools.job_status(job_id=job_id)
+        if job_id:
+            if job_id.startswith("ssh-"):
+                if self.remote is None:
+                    raise FileNotFoundError(f"找不到后台任务：{job_id}")
+                return self.remote.get_job_status(job_id=job_id)
+            return self.tools.job_status(job_id=job_id)
+        local_res = self.tools.job_status(job_id=None)
+        jobs = list(local_res.get("jobs", []))
+        if self.remote is not None:
+            remote_res = self.remote.get_job_status(job_id=None)
+            jobs.extend(remote_res.get("jobs", []))
+        return {"jobs": jobs, "count": len(jobs)}
 
     def _job_output(self, args: dict[str, Any]) -> dict[str, Any]:
         job_id = str(args.get("job_id") or "").strip()
         tail_lines = int(args.get("tail_lines") or 80)
         offset = int(args["offset"]) if args.get("offset") is not None else None
         limit = int(args["limit"]) if args.get("limit") is not None else None
+        if job_id.startswith("ssh-"):
+            if self.remote is None:
+                raise FileNotFoundError(f"找不到后台任务：{job_id}")
+            return self.remote.get_job_output(
+                job_id=job_id,
+                tail_lines=tail_lines,
+                line_offset=offset,
+                line_limit=limit,
+            )
         return self.tools.job_output(job_id=job_id, tail_lines=tail_lines, offset=offset, limit=limit)
 
     def _job_kill(self, args: dict[str, Any]) -> dict[str, Any]:
         job_id = str(args.get("job_id") or "").strip()
         self.guard.authorize("extension_write", f"job_kill:{job_id}", risky=True)
+        if job_id.startswith("ssh-"):
+            if self.remote is None:
+                raise FileNotFoundError(f"找不到后台任务：{job_id}")
+            return self.remote.kill_job(job_id=job_id)
         return self.tools.job_kill(job_id=job_id)
 
     def _agent_chat(self, args: dict[str, Any]) -> dict[str, Any]:
