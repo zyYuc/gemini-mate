@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .agent_chat import AgentChatManager
@@ -680,7 +681,7 @@ class GeminiMateService:
             if not target:
                 raise ValueError("读取 Skill 必须指定 name")
             result = self.skills.read_skill(self.workspace.root, target)
-            self.ledger.record({"tool": "skills", "target": f"skill:{result['name']}", "workspace": str(self.workspace.root) if self.workspace.root else None})
+            self.ledger.record({"tool": "skills", "target": f"skill:{result['name']}", "workspace": str(self.workspace.root) if self.workspace.root else None, "status": "completed"})
             return result
         raise ValueError("skills 的 action 仅支持 list、search 或 read")
 
@@ -713,7 +714,7 @@ class GeminiMateService:
             full_id = f"mcp:{server}:{tool}"
             self.guard.authorize("extension_write", full_id, risky=False)
             result = self.mcps.call_tool(server, tool, call_args)
-            self.ledger.record({"tool": "external_mcp", "target": full_id, "workspace": str(self.workspace.root) if self.workspace.root else None})
+            self.ledger.record({"tool": "external_mcp", "target": full_id, "workspace": str(self.workspace.root) if self.workspace.root else None, "status": self.ledger.result_status(result)})
             return result
         raise ValueError("external_mcp 的 action 仅支持 list、search、inspect 或 call")
 
@@ -740,10 +741,13 @@ class GeminiMateService:
             self.guard.authorize("remote_read", host or "all", risky=False)
             if host:
                 result = self.remote.test_host(host)
-                self.ledger.record({"tool": "remote_ssh", "target": f"test:{host}", "duration_ms": result.get("latency_ms")})
+                self.ledger.record({"tool": "remote_ssh", "target": f"test:{host}", "duration_ms": result.get("latency_ms"),
+                                    "status": self.ledger.result_status(result)})
                 return result
             all_hosts = [h for h in self.remote.test_all_hosts() if h.get("enabled", True)]
-            self.ledger.record({"tool": "remote_ssh", "target": "test:all"})
+            states = {h.get("status") for h in all_hosts}
+            status = "failed" if "offline" in states else ("completed" if states == {"online"} else "unknown")
+            self.ledger.record({"tool": "remote_ssh", "target": "test:all", "status": status})
             return {"hosts": all_hosts, "count": len(all_hosts)}
         if action == "wait_reachable":
             host = str(arguments.get("host") or "").strip()
@@ -756,6 +760,7 @@ class GeminiMateService:
                 "tool": "remote_ssh",
                 "target": f"wait_reachable:{host}",
                 "duration_ms": result.get("elapsed_ms"),
+                "status": "completed" if result.get("reachable") else ("cancelled" if result.get("cancelled") else "timed_out"),
             })
             return result
         if action == "run":
@@ -765,11 +770,17 @@ class GeminiMateService:
                 raise ValueError("action=run 必须指定远程主机别名 host")
             timeout = int(arguments.get("timeout") or 30)
             result = self.remote.run_command(host, command, timeout=timeout)
+            rc = result.get("exit_code")
             self.ledger.record({
                 "tool": "remote_ssh",
                 "target": f"{host}: {command}",
                 "workspace": str(self.workspace.root) if self.workspace.root else None,
-                "duration_ms": result.get("duration_ms"),
+                "duration_ms": max(1, int(result.get("duration_ms") or 0)),
+                "exit_code": rc,
+                "timed_out": rc == 124,
+                "used_fallback": bool(result.get("used_fallback")),
+                "status": "completed" if rc == 0 else ("timed_out" if rc == 124 else ("failed" if isinstance(rc, int) else "unknown")),
+                "full_log": Path(str(result["full_log"])).name if result.get("full_log") else None,
             })
             return result
         raise ValueError("remote_ssh 的 action 仅支持 list、run、test 或 wait_reachable")

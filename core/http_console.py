@@ -304,14 +304,14 @@ def make_console_handler(service: GeminiMateService):
                 except (ValueError, WorkspaceError) as error:
                     self._send(404, {"error": str(error)})
                 return
-            if route == "/api/ledger":
+            if route in {"/api/ledger", "/api/report"}:
                 period = (query.get("period") or ["7d"])[0]
                 if period not in {"7d", "30d", "all"}:
                     period = "7d"
-                self._send(200, service.ledger.aggregate(period))
-                return
-            if route == "/api/report":
-                self._send(200, {"markdown": service.ledger.export_markdown()})
+                if route == "/api/report":
+                    self._send(200, {"markdown": service.ledger.export_markdown(period)})
+                else:
+                    self._send(200, service.ledger.aggregate(period))
                 return
             if route == "/api/workspaces":
                 self._send(200, {**service.workspace.as_dict(), "tasks": service.workflow.workspace_task_files()})

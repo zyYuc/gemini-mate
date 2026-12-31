@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 import threading
 import time
@@ -34,12 +35,27 @@ COMPACT_PREVIEW_CHARS = 200
 COMPACT_AUTO_THRESHOLD = 4
 MAX_DEDUP_IDS = 500
 MAX_BOARD_TASKS = 80
+MAX_TASK_HISTORY = 20
+MAX_TASK_ARTIFACTS = 20
 MAX_SKIPPED_PREVIEWS = 10
 MAX_WORK_NOTICES = 3
 
 VALID_WAKE_MODES = {"all", "mentions_or_host", "mentions_only"}
 VALID_MEMBER_STATUSES = {"waiting", "working", "paused", "offline"}
-VALID_TASK_STATUSES = {"open", "in_progress", "done", "blocked"}
+VALID_TASK_STATUSES = {"open", "in_progress", "review", "done", "blocked"}
+VALID_BOARD_OPS = {
+    "get",
+    "set_note",
+    "upsert_task",
+    "delete_task",
+    "clear",
+    "assign",
+    "claim",
+    "submit",
+    "accept",
+    "reject",
+    "inbox",
+}
 
 _ROOM_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,40}$")
 _MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.\-])@([A-Za-z0-9_\-\u4e00-\u9fff]{1,40})(?![A-Za-z0-9_\-\u4e00-\u9fff/\\])")
@@ -173,6 +189,19 @@ def _paths_overlap(a: str, b: str) -> bool:
     return False
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """使用同目录临时文件 + fsync + os.replace 原子写入，防止断电或并发写坏 JSON/JSONL。"""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    safe_chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    safe_chmod(path, 0o600)
+
+
 def _empty_board() -> dict[str, Any]:
     return {
         "pinned_note": "",
@@ -180,6 +209,106 @@ def _empty_board() -> dict[str, Any]:
         "updated_by": "",
         "tasks": [],
     }
+
+
+def _normalize_task_record(raw: dict[str, Any]) -> dict[str, Any]:
+    """向后兼容补齐旧工单缺失的新字段。"""
+    tid = str(raw.get("id") or "")
+    status = str(raw.get("status") or "open").strip().lower()
+    if status not in VALID_TASK_STATUSES:
+        status = "open"
+    history_raw = raw.get("history")
+    history = [h for h in history_raw if isinstance(h, dict)][-MAX_TASK_HISTORY:] if isinstance(history_raw, list) else []
+    artifacts_raw = raw.get("artifacts")
+    artifacts = [str(a).strip()[:300] for a in artifacts_raw if str(a).strip()][:MAX_TASK_ARTIFACTS] if isinstance(artifacts_raw, list) else []
+    files_raw = raw.get("files")
+    files = [_norm_lease_path(str(f)) for f in files_raw if _norm_lease_path(str(f))] if isinstance(files_raw, list) else []
+    deps_raw = raw.get("blocked_by")
+    deps = [str(d).strip() for d in deps_raw if str(d).strip()] if isinstance(deps_raw, list) else []
+    try:
+        version = max(1, int(raw.get("version") or 1))
+    except (TypeError, ValueError):
+        version = 1
+    try:
+        reject_count = max(0, int(raw.get("reject_count") or 0))
+    except (TypeError, ValueError):
+        reject_count = 0
+    return {
+        "id": tid,
+        "title": str(raw.get("title") or tid),
+        "owner": str(raw.get("owner") or ""),
+        "owner_agent_id": str(raw.get("owner_agent_id") or ""),
+        "status": status,
+        "version": version,
+        "files": files,
+        "blocked_by": deps,
+        "note": str(raw.get("note") or ""),
+        "acceptance": str(raw.get("acceptance") or ""),
+        "assigned_by": str(raw.get("assigned_by") or ""),
+        "assigned_by_agent_id": str(raw.get("assigned_by_agent_id") or ""),
+        "reviewer": str(raw.get("reviewer") or ""),
+        "reviewer_agent_id": str(raw.get("reviewer_agent_id") or ""),
+        "deliverable": str(raw.get("deliverable") or ""),
+        "artifacts": artifacts,
+        "review_note": str(raw.get("review_note") or ""),
+        "reject_count": reject_count,
+        "history": history,
+        "claimed_at": float(raw.get("claimed_at") or 0.0),
+        "submitted_at": float(raw.get("submitted_at") or 0.0),
+        "accepted_at": float(raw.get("accepted_at") or 0.0),
+        "rejected_at": float(raw.get("rejected_at") or 0.0),
+        "updated_at": float(raw.get("updated_at") or 0.0),
+        "updated_by": str(raw.get("updated_by") or ""),
+    }
+
+
+def _append_task_history(
+    record: dict[str, Any],
+    *,
+    op: str,
+    actor: str,
+    status: str,
+    note: str = "",
+    now: float,
+) -> None:
+    history = list(record.get("history") or [])
+    entry: dict[str, Any] = {
+        "op": op,
+        "actor": _clean_text(actor, 40),
+        "status": status,
+        "version": int(record.get("version") or 1),
+        "at": now,
+    }
+    if note:
+        entry["note"] = _clean_text(note, 200)
+    history.append(entry)
+    record["history"] = history[-MAX_TASK_HISTORY:]
+
+
+def _identity_matches(task_owner: str, task_owner_id: str, actor: str, actor_agent_id: str) -> bool:
+    owner_id = str(task_owner_id or "").strip().lower()
+    actor_id = str(actor_agent_id or "").strip().lower()
+    owner_name = str(task_owner or "").strip().lower()
+    actor_name = str(actor or "").strip().lower()
+    if owner_id and actor_id:
+        if owner_id == actor_id:
+            return True
+        # 控制台身份使用 host:<sender>，工具会话使用自己的 agent_id；
+        # 只在 host 身份后缀与另一端稳定 sender 相同时桥接这两种入口。
+        if owner_id.startswith("host:") and owner_id[5:] == actor_name:
+            return True
+        if actor_id.startswith("host:") and actor_id[5:] == owner_name:
+            return True
+        return False
+    return bool(owner_name and actor_name and owner_name == actor_name)
+
+
+def _task_reviewer(task: dict[str, Any]) -> tuple[str, str]:
+    name = str(task.get("reviewer") or task.get("assigned_by") or "")
+    member_id = str(task.get("reviewer_agent_id") or "")
+    if not member_id and name.lower() == str(task.get("assigned_by") or "").lower():
+        member_id = str(task.get("assigned_by_agent_id") or "")
+    return name, member_id
 
 
 def _short_preview(text: str, limit: int = 120) -> str:
@@ -208,6 +337,8 @@ class AgentChatManager:
         self._created_rooms: set[str] = {DEFAULT_ROOM}
         # (room, member_id 或归一化昵称) -> 已读游标
         self._read_cursors: dict[tuple[str, str], int] = {}
+        # 已从磁盘加载游标的房间集合
+        self._loaded_cursor_rooms: set[str] = set()
         # (session_tag, room) -> 施工期已顺路提醒过的最新 seq（独立于 _read_cursors）
         self._session_notice_cursor: dict[tuple[str, str], int] = {}
         # (room, client_msg_id) -> 已发送消息（幂等去重）
@@ -230,6 +361,58 @@ class AgentChatManager:
     def _board_path(self, room: str) -> Path:
         safe = normalize_room(room)
         return self._chat_dir() / f"{safe}.board.json"
+
+    def _cursors_path(self, room: str) -> Path:
+        safe = normalize_room(room)
+        return self._chat_dir() / f"{safe}.cursors.json"
+
+    def _ensure_cursors_loaded_locked(self, room: str) -> None:
+        if room in self._loaded_cursor_rooms:
+            return
+        self._loaded_cursor_rooms.add(room)
+        path = self._cursors_path(room)
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        for key, val in raw.items():
+            clean_key = str(key or "").strip().lower()
+            if not clean_key:
+                continue
+            try:
+                seq = int(val)
+            except (TypeError, ValueError):
+                continue
+            if seq >= 0:
+                prev = self._read_cursors.get((room, clean_key), 0)
+                if seq > prev:
+                    self._read_cursors[(room, clean_key)] = seq
+
+    def _save_cursors_locked(self, room: str) -> None:
+        data = {
+            key: int(seq)
+            for (r, key), seq in self._read_cursors.items()
+            if r == room and key and int(seq) >= 0
+        }
+        _atomic_write_text(self._cursors_path(room), json.dumps(data, ensure_ascii=False, indent=2))
+
+    def _find_dedup_message_locked(self, room: str, clean_dedup: str) -> dict[str, Any] | None:
+        if not clean_dedup:
+            return None
+        existing = self._dedup_messages.get((room, clean_dedup))
+        if existing is not None:
+            return dict(existing)
+        # 重启后内存缓存为空时，从房间最近 MAX_DEDUP_IDS 条持久化消息中兜底查找
+        messages = self._read_room_messages_locked(room)
+        for msg in reversed(messages[-MAX_DEDUP_IDS:]):
+            if str(msg.get("client_msg_id") or "") == clean_dedup:
+                self._dedup_messages[(room, clean_dedup)] = dict(msg)
+                return dict(msg)
+        return None
 
     def _bump_room_version_locked(self, room: str) -> None:
         self._room_version[room] = self._room_version.get(room, 0) + 1
@@ -268,8 +451,7 @@ class AgentChatManager:
     def _write_room_messages_locked(self, room: str, messages: list[dict[str, Any]]) -> None:
         path = self._room_path(room)
         payload = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in messages)
-        path.write_text(payload, encoding="utf-8")
-        safe_chmod(path, 0o600)
+        _atomic_write_text(path, payload)
         try:
             st = path.stat()
             self._room_messages_cache[room] = ((st.st_mtime_ns, st.st_size), list(messages))
@@ -307,7 +489,11 @@ class AgentChatManager:
         if not isinstance(data, dict):
             return _empty_board()
         tasks_raw = data.get("tasks")
-        tasks = [t for t in tasks_raw if isinstance(t, dict) and t.get("id")] if isinstance(tasks_raw, list) else []
+        tasks = [
+            _normalize_task_record(t)
+            for t in tasks_raw
+            if isinstance(t, dict) and t.get("id")
+        ] if isinstance(tasks_raw, list) else []
         return {
             "pinned_note": str(data.get("pinned_note") or ""),
             "updated_at": float(data.get("updated_at") or 0.0),
@@ -317,8 +503,7 @@ class AgentChatManager:
 
     def _write_board_locked(self, room: str, board: dict[str, Any]) -> None:
         path = self._board_path(room)
-        path.write_text(json.dumps(board, ensure_ascii=False, indent=2), encoding="utf-8")
-        safe_chmod(path, 0o600)
+        _atomic_write_text(path, json.dumps(board, ensure_ascii=False, indent=2))
 
     @staticmethod
     def _board_has_content(board: dict[str, Any]) -> bool:
@@ -651,6 +836,7 @@ class AgentChatManager:
                     self._session_notice_cursor[notice_key] = last_seq
                 return host_notices[-MAX_WORK_NOTICES:]
             room, member_id = target
+            self._ensure_cursors_loaded_locked(room)
             entry = self._participants.get((room, member_id))
             if entry is None or entry.get("is_user"):
                 return []
@@ -744,6 +930,7 @@ class AgentChatManager:
         skip_history: bool = False,
     ) -> int:
         """决定从哪条之后算新消息：skip_history > 显式 since_seq > 本成员游标 > 同昵称游标 > 自己上次发言 > 末尾。"""
+        self._ensure_cursors_loaded_locked(room)
         messages = self._read_room_messages_locked(room)
         last_seq = int(messages[-1]["seq"]) if messages else 0
         if skip_history:
@@ -762,9 +949,17 @@ class AgentChatManager:
         return last_seq
 
     def _mark_read_locked(self, room: str, sender: str, agent_id: str, seq: int) -> None:
-        for key in {agent_id, sender.lower()}:
+        self._ensure_cursors_loaded_locked(room)
+        changed = False
+        for key in {agent_id.strip().lower(), sender.strip().lower()}:
             if key:
-                self._read_cursors[(room, key)] = max(seq, self._read_cursors.get((room, key), 0))
+                prev = self._read_cursors.get((room, key), -1)
+                new_val = max(int(seq), prev)
+                if new_val != prev:
+                    self._read_cursors[(room, key)] = new_val
+                    changed = True
+        if changed:
+            self._save_cursors_locked(room)
 
     @classmethod
     def _compact_incoming_item(
@@ -1004,8 +1199,7 @@ class AgentChatManager:
         with self._cond:
             self._created_rooms.add(safe_room)
             if clean_dedup:
-                dedup_key = (safe_room, clean_dedup)
-                existing_msg = self._dedup_messages.get(dedup_key)
+                existing_msg = self._find_dedup_message_locked(safe_room, clean_dedup)
                 if existing_msg is not None:
                     return dict(existing_msg), int(existing_msg["seq"]), True, ""
             existing = self._read_room_messages_locked(safe_room)
@@ -1053,12 +1247,116 @@ class AgentChatManager:
         self._publish_chat_event(safe_room, next_seq)
         return msg, next_seq, False, conflict_warning
 
+    def _sync_member_task_locked(self, room: str, owner: str, tid: str, title: str, status_val: str, now: float) -> None:
+        if not owner:
+            return
+        owner_lower = owner.lower()
+        member = self._participants.get((room, owner_lower))
+        if member is None:
+            member = next(
+                (
+                    item for key, item in self._participants.items()
+                    if key[0] == room
+                    and not item.get("is_user")
+                    and str(item.get("sender") or "").strip().lower() == owner_lower
+                ),
+                None,
+            )
+        if member is not None and not member.get("is_user"):
+            if status_val == "in_progress" and not member.get("waiting"):
+                member["status"] = "working"
+                member["task"] = _clean_text(f"[{tid}] {title}", 80)
+                member["last_seen"] = now
+            elif status_val == "done" and str(member.get("task") or "").startswith(f"[{tid}]"):
+                member["task"] = ""
+
+    @staticmethod
+    def _collect_file_conflicts(tasks: list[dict[str, Any]], tid: str, owner: str, status_val: str, norm_files: list[str]) -> list[dict[str, Any]]:
+        conflicts: list[dict[str, Any]] = []
+        if status_val == "done" or not norm_files:
+            return conflicts
+        for other in tasks:
+            if str(other.get("id") or "") == tid:
+                continue
+            if str(other.get("status") or "") == "done":
+                continue
+            other_owner = str(other.get("owner") or "")
+            if owner and other_owner and other_owner.lower() == owner.lower():
+                continue
+            other_files = [str(f) for f in (other.get("files") or [])]
+            overlapped = [fp for fp in norm_files if any(_paths_overlap(fp, of) for of in other_files)]
+            if overlapped:
+                conflicts.append({
+                    "task_id": other.get("id"),
+                    "owner": other_owner,
+                    "files": overlapped,
+                })
+        return conflicts
+
+    @staticmethod
+    def _unfinished_deps(tasks: list[dict[str, Any]], deps: list[str]) -> list[str]:
+        if not deps:
+            return []
+        by_id = {str(t.get("id") or ""): t for t in tasks}
+        return [d for d in deps if str(by_id.get(d, {}).get("status") or "") != "done"]
+
+    @staticmethod
+    def _task_has_dispatch(task: dict[str, Any]) -> bool:
+        if str(task.get("assigned_by") or "").strip():
+            return True
+        return any(isinstance(h, dict) and str(h.get("op") or "").strip().lower() == "assign" for h in (task.get("history") or []))
+
+    @staticmethod
+    def _latest_task_workflow_op(task: dict[str, Any]) -> str:
+        workflow_ops = {"assign", "claim", "submit", "accept", "reject"}
+        for item in reversed(task.get("history") or []):
+            if isinstance(item, dict):
+                op = str(item.get("op") or "").strip().lower()
+                if op in workflow_ops:
+                    return op
+        return ""
+
+    def _task_wake_info_locked(self, room: str, task: dict[str, Any]) -> dict[str, Any]:
+        owner = str(task.get("owner") or "").strip()
+        owner_id = str(task.get("owner_agent_id") or "").strip().lower()
+        member: dict[str, Any] | None = None
+        if owner or owner_id:
+            if owner_id:
+                member = self._participants.get((room, owner_id))
+            if not owner_id and owner:
+                matches = [
+                    entry for (member_room, _), entry in self._participants.items()
+                    if member_room == room and not entry.get("is_user")
+                    and str(entry.get("sender") or "").strip().lower() == owner.lower()
+                ]
+                if len(matches) == 1:
+                    member = matches[0]
+        offline = not owner or member is None or self._effective_status(member, time.time()) == "offline"
+        target = owner_id or owner.lower()
+        task_id = str(task.get("id") or "")
+        version = int(task.get("version") or 1)
+        return {
+            "assignee_offline": bool(offline),
+            "wake_needed": bool(owner and self._task_has_dispatch(task) and (
+                str(task.get("status") or "") == "open"
+                or (str(task.get("status") or "") == "in_progress" and self._latest_task_workflow_op(task) == "reject")
+            )),
+            "wake_dedupe_key": f"{room}+{task_id}+{version}+{target}",
+        }
+
+    def _attach_wake_info_locked(self, room: str, task: dict[str, Any], result: dict[str, Any]) -> None:
+        result.update(self._task_wake_info_locked(room, task))
+        unfinished = self._unfinished_deps(result["board"]["tasks"], task.get("blocked_by") or [])
+        if unfinished:
+            result.update(wake_needed=False, unfinished_deps=unfinished)
+
     def _update_board_locked(
         self,
         room: str,
         *,
         op: str,
         actor: str,
+        actor_agent_id: str = "",
         pinned_note: str | None = None,
         task_id: str = "",
         task_title: str = "",
@@ -1067,26 +1365,92 @@ class AgentChatManager:
         files: list[str] | None = None,
         blocked_by: list[str] | None = None,
         task_note: str | None = None,
+        acceptance: str | None = None,
+        deliverable: str | None = None,
+        artifacts: list[str] | None = None,
+        reviewer: str | None = None,
+        review_note: str | None = None,
+        expected_version: int | None = None,
+        force: bool = False,
     ) -> dict[str, Any]:
         board = self._read_board_locked(room)
         clean_op = str(op or "get").strip().lower()
+        clean_actor = _clean_text(actor, 40) or "Agent"
+        clean_actor_id = _normalize_member_id(actor_agent_id, clean_actor)
         now = time.time()
         extra: dict[str, Any] = {}
 
         if clean_op == "get":
             return {"board": board}
 
+        if clean_op == "inbox":
+            self._ensure_cursors_loaded_locked(room)
+            target_owner = _clean_text(task_owner, 40) if (task_owner is not None and str(task_owner).strip()) else clean_actor
+            target_id = clean_actor_id if not (task_owner is not None and str(task_owner).strip()) else target_owner.lower()
+            tasks: list[dict[str, Any]] = list(board["tasks"])
+            by_id = {str(t.get("id") or ""): t for t in tasks}
+            assigned_to_me: list[dict[str, Any]] = []
+            pending_review: list[dict[str, Any]] = []
+            claimable: list[dict[str, Any]] = []
+            blocked_on_deps: list[dict[str, Any]] = []
+            pending_wake: list[dict[str, Any]] = []
+            for t in tasks:
+                st = str(t.get("status") or "open")
+                t_owner = str(t.get("owner") or "")
+                t_owner_id = str(t.get("owner_agent_id") or "")
+                is_mine = _identity_matches(t_owner, t_owner_id, target_owner, target_id)
+                unfinished = [d for d in (t.get("blocked_by") or []) if str(by_id.get(d, {}).get("status") or "") != "done"]
+                workflow_op = self._latest_task_workflow_op(t)
+                is_pending_wake = bool(
+                    self._task_has_dispatch(t)
+                    and (st == "open" or (st == "in_progress" and workflow_op == "reject"))
+                    and (t_owner or t_owner_id) and not unfinished
+                    and _identity_matches(str(t.get("assigned_by") or ""), str(t.get("assigned_by_agent_id") or ""), target_owner, target_id)
+                )
+                if is_pending_wake:
+                    pending_wake.append({**t, **self._task_wake_info_locked(room, t)})
+                if st == "review":
+                    if not is_mine and _identity_matches(*_task_reviewer(t), target_owner, target_id):
+                        pending_review.append(t)
+                if is_mine and st != "done":
+                    assigned_to_me.append(t)
+                    if unfinished:
+                        blocked_on_deps.append({**t, "unfinished_deps": unfinished})
+                if st == "open" and not t_owner and not t_owner_id and not unfinished and not (
+                    self._task_has_dispatch(t) and _identity_matches(*_task_reviewer(t), target_owner, target_id)
+                ):
+                    claimable.append(t)
+            messages = self._read_room_messages_locked(room)
+            last_seq = int(messages[-1]["seq"]) if messages else 0
+            last_read = max(
+                self._read_cursors.get((room, target_id.lower()), 0),
+                self._read_cursors.get((room, target_owner.lower()), 0),
+            )
+            unread_count = sum(1 for m in messages if int(m.get("seq") or 0) > last_read)
+            return {
+                "owner": target_owner,
+                "assigned_to_me": assigned_to_me,
+                "pending_review": pending_review,
+                "claimable": claimable,
+                "blocked_on_deps": blocked_on_deps,
+                "pending_wake": pending_wake,
+                "unread_count": unread_count,
+                "last_read_seq": last_read,
+                "last_seq": last_seq,
+                "board": board,
+            }
+
         if clean_op == "clear":
             board = _empty_board()
             board["updated_at"] = now
-            board["updated_by"] = _clean_text(actor, 40)
+            board["updated_by"] = clean_actor
             self._write_board_locked(room, board)
             return {"board": board, "cleared": True}
 
         if clean_op == "set_note":
             board["pinned_note"] = str(Ledger._sanitize(str(pinned_note or "").strip()[:2000]))
             board["updated_at"] = now
-            board["updated_by"] = _clean_text(actor, 40)
+            board["updated_by"] = clean_actor
             self._write_board_locked(room, board)
             return {"board": board}
 
@@ -1099,7 +1463,7 @@ class AgentChatManager:
             if len(board["tasks"]) == before:
                 raise ValueError(f"未找到工单：{tid}")
             board["updated_at"] = now
-            board["updated_by"] = _clean_text(actor, 40)
+            board["updated_by"] = clean_actor
             self._write_board_locked(room, board)
             return {"board": board, "deleted_task_id": tid}
 
@@ -1107,15 +1471,39 @@ class AgentChatManager:
             tid = _clean_text(task_id, 32)
             if not tid:
                 raise ValueError("upsert_task 需要提供 task_id")
-            tasks: list[dict[str, Any]] = list(board["tasks"])
+            tasks = list(board["tasks"])
             existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
             prev = dict(tasks[existing_idx]) if existing_idx is not None else {}
+            if existing_idx is not None and expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "version_mismatch",
+                    "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试",
+                    "task": prev,
+                    "board": board,
+                }
+            if self._task_has_dispatch(prev):
+                # 普通看板仍可编辑。派单的负责人、验收人、交付和前置条件只随对应操作变更。
+                changed = (
+                    (task_status and task_status.strip().lower() != prev["status"])
+                    or (task_owner is not None and _clean_text(task_owner, 40) != prev["owner"])
+                    or any(value is not None and value != prev[key] for key, value in (
+                        ("reviewer", reviewer), ("acceptance", acceptance), ("deliverable", deliverable),
+                        ("artifacts", artifacts), ("review_note", review_note), ("blocked_by", blocked_by),
+                    ))
+                )
+                if changed:
+                    return {"ok": False, "conflict": True, "reason": "workflow_transition_required", "error": "请通过改派、认领、提交或验收更新工单", "task": prev, "board": board}
 
             title = _clean_text(task_title, 120) if task_title else str(prev.get("title") or tid)
             owner = _clean_text(task_owner, 40) if task_owner is not None else str(prev.get("owner") or "")
+            owner_agent_id = str(prev.get("owner_agent_id") or "")
+            if task_owner is not None and owner != str(prev.get("owner") or ""):
+                owner_agent_id = ""
             status_val = str(task_status or prev.get("status") or "open").strip().lower()
             if status_val not in VALID_TASK_STATUSES:
-                raise ValueError("task_status 仅支持 open、in_progress、done 或 blocked")
+                raise ValueError("task_status 仅支持 open、in_progress、review、done 或 blocked")
             norm_files = [_norm_lease_path(p) for p in (files if files is not None else prev.get("files") or [])]
             norm_files = [p for p in norm_files if p]
             deps = list(blocked_by) if blocked_by is not None else list(prev.get("blocked_by") or [])
@@ -1124,18 +1512,28 @@ class AgentChatManager:
                 if task_note is not None
                 else str(prev.get("note") or "")
             )
+            new_version = (int(prev.get("version") or 1) + 1) if existing_idx is not None else 1
 
-            record = {
+            record = _normalize_task_record({
+                **prev,
                 "id": tid,
                 "title": title,
                 "owner": owner,
+                "owner_agent_id": owner_agent_id,
                 "status": status_val,
+                "version": new_version,
                 "files": norm_files,
                 "blocked_by": deps,
                 "note": note_val,
+                "acceptance": str(Ledger._sanitize(str(acceptance).strip()[:800])) if acceptance is not None else str(prev.get("acceptance") or ""),
+                "deliverable": str(Ledger._sanitize(str(deliverable).strip()[:1200])) if deliverable is not None else str(prev.get("deliverable") or ""),
+                "artifacts": artifacts if artifacts is not None else list(prev.get("artifacts") or []),
+                "reviewer": _clean_text(reviewer, 40) if reviewer is not None else str(prev.get("reviewer") or ""),
+                "review_note": str(Ledger._sanitize(str(review_note).strip()[:600])) if review_note is not None else str(prev.get("review_note") or ""),
                 "updated_at": now,
-                "updated_by": _clean_text(actor, 40),
-            }
+                "updated_by": clean_actor,
+            })
+            _append_task_history(record, op="upsert_task", actor=clean_actor, status=status_val, note=note_val, now=now)
 
             if existing_idx is not None:
                 tasks[existing_idx] = record
@@ -1145,69 +1543,358 @@ class AgentChatManager:
                 tasks.append(record)
             board["tasks"] = tasks
             board["updated_at"] = now
-            board["updated_by"] = _clean_text(actor, 40)
+            board["updated_by"] = clean_actor
             self._write_board_locked(room, board)
 
-            # 文件认领重叠冲突检测
-            conflicts: list[dict[str, Any]] = []
-            if status_val != "done" and norm_files:
-                for other in tasks:
-                    if str(other.get("id") or "") == tid:
-                        continue
-                    if str(other.get("status") or "") == "done":
-                        continue
-                    other_owner = str(other.get("owner") or "")
-                    if owner and other_owner and other_owner.lower() == owner.lower():
-                        continue
-                    other_files = [str(f) for f in (other.get("files") or [])]
-                    overlapped = [fp for fp in norm_files if any(_paths_overlap(fp, of) for of in other_files)]
-                    if overlapped:
-                        conflicts.append({
-                            "task_id": other.get("id"),
-                            "owner": other_owner,
-                            "files": overlapped,
-                        })
+            conflicts = self._collect_file_conflicts(tasks, tid, owner, status_val, norm_files)
             if conflicts:
                 extra["file_conflicts"] = conflicts
                 extra["warning"] = "检测到与其他进行中工单的文件范围重叠：" + "；".join(
                     f"{c['task_id']}（{c['owner'] or '未认领'}）：{', '.join(c['files'])}"
                     for c in conflicts
                 )
-
-            # 前置依赖未完成告警
             if status_val == "in_progress" and deps:
-                by_id = {str(t.get("id") or ""): t for t in tasks}
-                unfinished = [d for d in deps if str(by_id.get(d, {}).get("status") or "") != "done"]
+                unfinished = self._unfinished_deps(tasks, deps)
                 if unfinished:
                     extra["blocked_warning"] = f"前置工单尚未完成：{', '.join(unfinished)}"
 
-            # 若有对应成员，联动更新其施工状态（先匹配 agent_id，再回退匹配 sender 昵称）
-            if owner:
-                owner_lower = owner.lower()
-                member = self._participants.get((room, owner_lower))
-                if member is None:
-                    member = next(
-                        (
-                            item for key, item in self._participants.items()
-                            if key[0] == room
-                            and not item.get("is_user")
-                            and str(item.get("sender") or "").strip().lower() == owner_lower
-                        ),
-                        None,
-                    )
-                if member is not None and not member.get("is_user"):
-                    if status_val == "in_progress" and not member.get("waiting"):
-                        member["status"] = "working"
-                        member["task"] = _clean_text(f"[{tid}] {title}", 80)
-                        member["last_seen"] = now
-                    elif status_val == "done" and str(member.get("task") or "").startswith(f"[{tid}]"):
-                        member["task"] = ""
-
+            self._sync_member_task_locked(room, owner, tid, title, status_val, now)
             extra["board"] = board
             extra["task"] = record
             return extra
 
-        raise ValueError("board_op 仅支持 get、set_note、upsert_task、delete_task 或 clear")
+        if clean_op == "assign":
+            tid = _clean_text(task_id, 32)
+            if not tid:
+                raise ValueError("assign 需要提供 task_id")
+            tasks = list(board["tasks"])
+            existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
+            prev = dict(tasks[existing_idx]) if existing_idx is not None else {}
+            if existing_idx is not None and expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "version_mismatch",
+                    "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试",
+                    "task": prev,
+                    "board": board,
+                }
+            title = _clean_text(task_title, 120) if task_title else str(prev.get("title") or tid)
+            owner = _clean_text(task_owner, 40) if task_owner is not None else str(prev.get("owner") or "")
+            status_val = "open"
+            norm_files = [_norm_lease_path(p) for p in (files if files is not None else prev.get("files") or [])]
+            norm_files = [p for p in norm_files if p]
+            deps = list(blocked_by) if blocked_by is not None else list(prev.get("blocked_by") or [])
+            note_val = str(Ledger._sanitize(str(task_note).strip()[:400])) if task_note is not None else str(prev.get("note") or "")
+            accept_val = str(Ledger._sanitize(str(acceptance).strip()[:800])) if acceptance is not None else str(prev.get("acceptance") or "")
+            reviewer_val = _clean_text(reviewer or "", 40) or clean_actor
+            if owner and owner.lower() == reviewer_val.lower():
+                return {"ok": False, "reason": "self_review", "error": "负责人和验收人相同，请另选一位验收人", "board": board}
+            if self._task_has_dispatch(prev) and not _identity_matches(prev["assigned_by"], prev["assigned_by_agent_id"], clean_actor, clean_actor_id):
+                return {"ok": False, "reason": "not_assigner", "error": "请由原派单人改派工单", "task": prev, "board": board}
+            new_version = (int(prev.get("version") or 1) + 1) if existing_idx is not None else 1
+
+            record = _normalize_task_record({
+                **prev,
+                "id": tid,
+                "title": title,
+                "owner": owner,
+                # 改派后保留流转历史，清空上一轮的成果，避免误验收。
+                "deliverable": "",
+                "artifacts": [],
+                "review_note": "",
+                "claimed_at": 0,
+                "submitted_at": 0,
+                "accepted_at": 0,
+                "owner_agent_id": "",
+                "status": status_val,
+                "version": new_version,
+                "files": norm_files,
+                "blocked_by": deps,
+                "note": note_val,
+                "acceptance": accept_val,
+                "assigned_by": clean_actor,
+                "assigned_by_agent_id": clean_actor_id,
+                "reviewer": reviewer_val,
+                "reviewer_agent_id": clean_actor_id if reviewer_val.lower() == clean_actor.lower() else "",
+                "rejected_at": 0.0,
+                "updated_at": now,
+                "updated_by": clean_actor,
+            })
+            _append_task_history(
+                record,
+                op="assign",
+                actor=clean_actor,
+                status=status_val,
+                note=f"派给 {owner or '待认领'}" + (f"：{note_val}" if note_val else ""),
+                now=now,
+            )
+            if existing_idx is not None:
+                tasks[existing_idx] = record
+            else:
+                if len(tasks) >= MAX_BOARD_TASKS:
+                    raise ValueError(f"单个房间工单上限为 {MAX_BOARD_TASKS} 条，请先清理已完成工单")
+                tasks.append(record)
+            board["tasks"] = tasks
+            board["updated_at"] = now
+            board["updated_by"] = clean_actor
+            self._write_board_locked(room, board)
+
+            conflicts = self._collect_file_conflicts(tasks, tid, owner, status_val, norm_files)
+            if conflicts:
+                extra["file_conflicts"] = conflicts
+                extra["warning"] = "检测到与其他进行中工单的文件范围重叠：" + "；".join(
+                    f"{c['task_id']}（{c['owner'] or '未认领'}）：{', '.join(c['files'])}"
+                    for c in conflicts
+                )
+            extra["board"] = board
+            extra["task"] = record
+            extra["assigned"] = True
+            self._attach_wake_info_locked(room, record, extra)
+            return extra
+
+        if clean_op == "claim":
+            tid = _clean_text(task_id, 32)
+            if not tid:
+                raise ValueError("claim 需要提供 task_id")
+            tasks = list(board["tasks"])
+            existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
+            if existing_idx is None:
+                raise ValueError(f"未找到工单：{tid}")
+            prev = dict(tasks[existing_idx])
+            if expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "version_mismatch",
+                    "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试",
+                    "task": prev,
+                    "board": board,
+                }
+            prev_status = str(prev.get("status") or "open")
+            prev_owner = str(prev.get("owner") or "")
+            prev_owner_id = str(prev.get("owner_agent_id") or "")
+            is_same_owner = _identity_matches(prev_owner, prev_owner_id, clean_actor, clean_actor_id)
+            if prev_status == "done":
+                return {"ok": False, "conflict": True, "reason": "already_done", "error": f"工单 {tid} 已验收完成，如需返工请重新 assign", "task": prev, "board": board}
+            if prev_status == "in_progress" and is_same_owner:
+                return {"ok": False, "conflict": True, "reason": "already_claimed_by_you", "error": f"工单 {tid} 已由你认领，无需重复认领", "task": prev, "board": board}
+            if prev_status not in {"open", "blocked", "in_progress"}:
+                return {"ok": False, "conflict": True, "reason": "invalid_status", "error": f"工单 {tid} 当前状态为 {prev_status}，不可认领", "task": prev, "board": board}
+            if (prev_owner or prev_owner_id) and not is_same_owner:
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "already_claimed" if prev_status != "open" else "assigned_to_other",
+                    "error": f"工单 {tid} 已分配给「{prev_owner or prev_owner_id}」，请先改派",
+                    "task": prev,
+                    "board": board,
+                }
+            if self._task_has_dispatch(prev) and _identity_matches(*_task_reviewer(prev), clean_actor, clean_actor_id):
+                return {"ok": False, "reason": "self_review", "error": "验收人不能领取本人验收的工单，请先改派", "task": prev, "board": board}
+            deps = list(prev.get("blocked_by") or [])
+            unfinished = self._unfinished_deps(tasks, deps)
+            if unfinished and not force:
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "blocked_by_deps",
+                    "unfinished_deps": unfinished,
+                    "error": f"前置工单尚未完成，暂不可认领：{', '.join(unfinished)}",
+                    "task": prev,
+                    "board": board,
+                }
+            norm_files = [_norm_lease_path(p) for p in (files if files is not None else prev.get("files") or [])]
+            norm_files = [p for p in norm_files if p]
+            note_val = str(Ledger._sanitize(str(task_note).strip()[:400])) if task_note is not None else str(prev.get("note") or "")
+            record = _normalize_task_record({
+                **prev,
+                "owner": clean_actor,
+                "owner_agent_id": clean_actor_id,
+                "status": "in_progress",
+                "version": int(prev.get("version") or 1) + 1,
+                "files": norm_files,
+                "blocked_by": deps,
+                "note": note_val,
+                "claimed_at": now,
+                "updated_at": now,
+                "updated_by": clean_actor,
+            })
+            _append_task_history(record, op="claim", actor=clean_actor, status="in_progress", note=note_val, now=now)
+            tasks[existing_idx] = record
+            board["tasks"] = tasks
+            board["updated_at"] = now
+            board["updated_by"] = clean_actor
+            self._write_board_locked(room, board)
+
+            conflicts = self._collect_file_conflicts(tasks, tid, clean_actor, "in_progress", norm_files)
+            if conflicts:
+                extra["file_conflicts"] = conflicts
+                extra["warning"] = "检测到与其他进行中工单的文件范围重叠：" + "；".join(
+                    f"{c['task_id']}（{c['owner'] or '未认领'}）：{', '.join(c['files'])}"
+                    for c in conflicts
+                )
+            if unfinished and force:
+                extra["blocked_warning"] = f"已强制认领，前置工单尚未完成：{', '.join(unfinished)}"
+
+            self._sync_member_task_locked(room, clean_actor, tid, str(record.get("title") or tid), "in_progress", now)
+            extra["board"] = board
+            extra["task"] = record
+            extra["claimed"] = True
+            return extra
+
+        if clean_op == "submit":
+            tid = _clean_text(task_id, 32)
+            if not tid:
+                raise ValueError("submit 需要提供 task_id")
+            tasks = list(board["tasks"])
+            existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
+            if existing_idx is None:
+                raise ValueError(f"未找到工单：{tid}")
+            prev = dict(tasks[existing_idx])
+            if expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "version_mismatch",
+                    "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试",
+                    "task": prev,
+                    "board": board,
+                }
+            prev_owner = str(prev.get("owner") or "")
+            prev_owner_id = str(prev.get("owner_agent_id") or "")
+            if str(prev.get("status") or "open") != "in_progress":
+                return {"ok": False, "conflict": True, "reason": "not_in_progress", "error": "只有已认领并处于 in_progress 的工单可提交", "task": prev, "board": board}
+            if not _identity_matches(prev_owner, prev_owner_id, clean_actor, clean_actor_id):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "not_owner",
+                    "error": f"只有负责人「{prev_owner or prev_owner_id}」可提交交付",
+                    "task": prev,
+                    "board": board,
+                }
+            deliv_val = str(Ledger._sanitize(str(deliverable or "").strip()[:1200]))
+            if not deliv_val and task_note is not None:
+                deliv_val = str(Ledger._sanitize(str(task_note).strip()[:1200]))
+            note_val = str(Ledger._sanitize(str(task_note).strip()[:400])) if task_note is not None else str(prev.get("note") or "")
+            art_val = artifacts if artifacts is not None else []
+            if not deliv_val and not art_val:
+                return {"ok": False, "reason": "delivery_required", "error": "请补充本次交付说明或附件", "task": prev, "board": board}
+            norm_files = [_norm_lease_path(p) for p in (files if files is not None else prev.get("files") or [])]
+            norm_files = [p for p in norm_files if p]
+            record = _normalize_task_record({
+                **prev,
+                "owner": prev_owner or clean_actor,
+                "owner_agent_id": prev_owner_id or clean_actor_id,
+                "status": "review",
+                "version": int(prev.get("version") or 1) + 1,
+                "files": norm_files,
+                "deliverable": deliv_val,
+                "artifacts": art_val,
+                "note": note_val,
+                "submitted_at": now,
+                "updated_at": now,
+                "updated_by": clean_actor,
+            })
+            _append_task_history(record, op="submit", actor=clean_actor, status="review", note=deliv_val[:120] or note_val, now=now)
+            tasks[existing_idx] = record
+            board["tasks"] = tasks
+            board["updated_at"] = now
+            board["updated_by"] = clean_actor
+            self._write_board_locked(room, board)
+            extra["board"] = board
+            extra["task"] = record
+            extra["submitted"] = True
+            return extra
+
+        if clean_op == "accept":
+            tid = _clean_text(task_id, 32)
+            if not tid:
+                raise ValueError("accept 需要提供 task_id")
+            tasks = list(board["tasks"])
+            existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
+            if existing_idx is None:
+                raise ValueError(f"未找到工单：{tid}")
+            prev = dict(tasks[existing_idx])
+            if expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {"ok": False, "conflict": True, "reason": "version_mismatch", "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试", "task": prev, "board": board}
+            if str(prev.get("status") or "open") != "review":
+                return {"ok": False, "conflict": True, "reason": "not_in_review", "error": "只有处于 review 的已提交工单可验收", "task": prev, "board": board}
+            owner_val = str(prev.get("owner") or "")
+            owner_id_val = str(prev.get("owner_agent_id") or "")
+            reviewer_val, reviewer_id_val = _task_reviewer(prev)
+            if not _identity_matches(reviewer_val, reviewer_id_val, clean_actor, clean_actor_id):
+                return {"ok": False, "conflict": True, "reason": "not_reviewer", "error": f"只有指定验收人「{reviewer_val or '派单人'}」可验收", "task": prev, "board": board}
+            if _identity_matches(owner_val, owner_id_val, clean_actor, clean_actor_id):
+                return {"ok": False, "conflict": True, "reason": "self_review", "error": "负责人不能验收自己的工单", "task": prev, "board": board}
+            r_note = str(Ledger._sanitize(str(review_note if review_note is not None else (task_note or "")).strip()[:600]))
+            record = _normalize_task_record({**prev, "status": "done", "version": int(prev.get("version") or 1) + 1, "reviewer": reviewer_val, "reviewer_agent_id": reviewer_id_val or clean_actor_id, "review_note": r_note, "accepted_at": now, "updated_at": now, "updated_by": clean_actor})
+            _append_task_history(record, op="accept", actor=clean_actor, status="done", note=r_note, now=now)
+            tasks[existing_idx] = record
+            board["tasks"] = tasks
+            board["updated_at"] = now
+            board["updated_by"] = clean_actor
+            self._write_board_locked(room, board)
+            self._sync_member_task_locked(room, owner_val, tid, str(record.get("title") or tid), "done", now)
+            extra.update({"board": board, "task": record, "accepted": True})
+            return extra
+
+        if clean_op == "reject":
+            tid = _clean_text(task_id, 32)
+            if not tid:
+                raise ValueError("reject 需要提供 task_id")
+            tasks = list(board["tasks"])
+            existing_idx = next((i for i, t in enumerate(tasks) if str(t.get("id") or "") == tid), None)
+            if existing_idx is None:
+                raise ValueError(f"未找到工单：{tid}")
+            prev = dict(tasks[existing_idx])
+            if expected_version is not None and int(prev.get("version") or 1) != int(expected_version):
+                return {
+                    "ok": False,
+                    "conflict": True,
+                    "reason": "version_mismatch",
+                    "error": f"工单 {tid} 版本已变化（当前 v{prev.get('version', 1)}，期望 v{expected_version}），请刷新后重试",
+                    "task": prev,
+                    "board": board,
+                }
+            if str(prev.get("status") or "open") != "review":
+                return {"ok": False, "conflict": True, "reason": "not_in_review", "error": "只有处于 review 的工单可退回", "task": prev, "board": board}
+            reviewer_val, reviewer_id_val = _task_reviewer(prev)
+            if not _identity_matches(reviewer_val, reviewer_id_val, clean_actor, clean_actor_id):
+                return {"ok": False, "conflict": True, "reason": "not_reviewer", "error": f"只有指定验收人「{reviewer_val or '派单人'}」可退回", "task": prev, "board": board}
+            if _identity_matches(prev["owner"], prev["owner_agent_id"], clean_actor, clean_actor_id):
+                return {"ok": False, "reason": "self_review", "error": "负责人不能审核自己的工单", "task": prev, "board": board}
+            next_status = "in_progress"
+            r_note = str(Ledger._sanitize(str(review_note if review_note is not None else (task_note or "")).strip()[:600]))
+            if not r_note:
+                return {"ok": False, "conflict": True, "reason": "review_note_required", "error": "退回工单必须填写 review_note", "task": prev, "board": board}
+            record = _normalize_task_record({
+                **prev,
+                "status": next_status,
+                "version": int(prev.get("version") or 1) + 1,
+                "reviewer": reviewer_val,
+                "reviewer_agent_id": reviewer_id_val or clean_actor_id,
+                "review_note": r_note,
+                "reject_count": int(prev.get("reject_count") or 0) + 1,
+                "rejected_at": now,
+                "updated_at": now,
+                "updated_by": clean_actor,
+            })
+            _append_task_history(record, op="reject", actor=clean_actor, status=next_status, note=r_note, now=now)
+            tasks[existing_idx] = record
+            board["tasks"] = tasks
+            board["updated_at"] = now
+            board["updated_by"] = clean_actor
+            self._write_board_locked(room, board)
+            self._sync_member_task_locked(room, str(prev.get("owner") or ""), tid, str(record.get("title") or tid), next_status, now)
+            extra["board"] = board
+            extra["task"] = record
+            extra["rejected"] = True
+            self._attach_wake_info_locked(room, record, extra)
+            return extra
+
+        raise ValueError("board_op 仅支持 get、set_note、upsert_task、delete_task、clear、assign、claim、submit、accept、reject 或 inbox")
 
     def console_update_board(self, room: str, payload: dict[str, Any]) -> dict[str, Any]:
         safe = normalize_room(room)
@@ -1216,17 +1903,22 @@ class AgentChatManager:
         op = str(payload.get("board_op") or payload.get("op") or "get").strip().lower()
         files = _normalize_str_list(payload.get("files")) if "files" in payload else None
         blocked_by = _normalize_str_list(payload.get("blocked_by")) if "blocked_by" in payload else None
+        artifacts = _normalize_str_list(payload.get("artifacts"), max_items=MAX_TASK_ARTIFACTS, max_len=300) if "artifacts" in payload else None
         owner_arg: str | None = None
         if "task_owner" in payload:
             owner_arg = str(payload.get("task_owner") or "")
         elif "owner" in payload:
             owner_arg = str(payload.get("owner") or "")
+        elif "assignee" in payload:
+            owner_arg = str(payload.get("assignee") or "")
+        exp_ver = _parse_optional_int(payload.get("expected_version")) if "expected_version" in payload else None
         with self._lock:
             self._created_rooms.add(safe)
             res = self._update_board_locked(
                 safe,
                 op=op,
                 actor=str(payload.get("sender") or "Host"),
+                actor_agent_id=f"host:{str(payload.get('sender') or 'host').strip().lower()}",
                 pinned_note=payload.get("pinned_note") if "pinned_note" in payload else None,
                 task_id=str(payload.get("task_id") or payload.get("id") or ""),
                 task_title=str(payload.get("task_title") or payload.get("title") or ""),
@@ -1235,12 +1927,60 @@ class AgentChatManager:
                 files=files,
                 blocked_by=blocked_by,
                 task_note=str(payload.get("task_note") or payload.get("note") or "") if ("task_note" in payload or "note" in payload) else None,
+                acceptance=str(payload.get("acceptance") or "") if "acceptance" in payload else None,
+                deliverable=str(payload.get("deliverable") or "") if "deliverable" in payload else None,
+                artifacts=artifacts,
+                reviewer=str(payload.get("reviewer") or "") if "reviewer" in payload else None,
+                review_note=str(payload.get("review_note") or payload.get("reason") or "") if ("review_note" in payload or "reason" in payload) else None,
+                expected_version=exp_ver,
+                force=bool(payload.get("force", False)),
             )
             messages = self._read_room_messages_locked(safe)
             last_seq = int(messages[-1]["seq"]) if messages else 0
-        self._publish_chat_event(safe, last_seq)
-        snap = self.console_snapshot(safe)
-        for key in ("file_conflicts", "warning", "blocked_warning", "task", "deleted_task_id"):
+        if res.get("ok") is False:
+            return {"ok": False, "room": safe, **res}
+        # 控制台的看板刷新只送达页面。给等待消息的成员另发一条带工单号的通知。
+        task = res.get("task") or {}
+        labels = {"assign": "工单派发", "claim": "工单认领", "reject": "退回修改", "accept": "验收通过", "submit": "提交验收"}
+        if task and op in labels and payload.get("announce", True):
+            if op == "claim":
+                target = task.get("reviewer") or task.get("assigned_by") or ""
+            elif op == "submit":
+                target = task.get("reviewer") or task.get("assigned_by") or ""
+            elif op == "assign":
+                target = task.get("owner") or ""
+            else:
+                target = task.get("owner") or ""
+            who = f"@{target} " if target else ""
+            detail = str(task.get("review_note") or "")[:120] if op == "reject" else str(task.get("deliverable") or "")[:120] if op == "submit" else ""
+            text = f"[{labels[op]}] {who}#{task['id']}「{task['title']}」" + (f"，{detail}" if detail else "")
+            snap = self.post_user_message(safe, text, str(payload.get("sender") or "Host"))
+        else:
+            self._publish_chat_event(safe, last_seq)
+            snap = self.console_snapshot(safe)
+        for key in (
+            "file_conflicts",
+            "warning",
+            "blocked_warning",
+            "task",
+            "deleted_task_id",
+            "assigned",
+            "claimed",
+            "submitted",
+            "accepted",
+            "rejected",
+            "self_review",
+            "assignee_offline",
+            "wake_needed",
+            "wake_dedupe_key",
+            "assigned_to_me",
+            "pending_review",
+            "claimable",
+            "blocked_on_deps",
+            "pending_wake",
+            "unfinished_deps",
+            "unread_count",
+        ):
             if key in res:
                 snap[key] = res[key]
         return snap
@@ -1251,6 +1991,11 @@ class AgentChatManager:
         for path in self._chat_dir().glob("*.jsonl"):
             if _ROOM_RE.match(path.stem):
                 rooms.add(path.stem)
+        # 静默派单只生成看板，重启后也要让本地负责人能从房间列表找回它。
+        for path in self._chat_dir().glob("*.board.json"):
+            name = path.name.removesuffix(".board.json")
+            if _ROOM_RE.fullmatch(name):
+                rooms.add(name)
         for room_name, _ in self._participants:
             rooms.add(room_name)
         return sorted(rooms, key=lambda name: (name != DEFAULT_ROOM, name.lower()))
@@ -1326,6 +2071,13 @@ class AgentChatManager:
                     member["last_seq"] = 0
             for key in [k for k in self._read_cursors if k[0] == safe]:
                 del self._read_cursors[key]
+            self._loaded_cursor_rooms.discard(safe)
+            cursors_path = self._cursors_path(safe)
+            if cursors_path.exists():
+                try:
+                    cursors_path.unlink()
+                except OSError:
+                    pass
             for key in [k for k in self._session_notice_cursor if k[1] == safe]:
                 del self._session_notice_cursor[key]
             for key in [k for k in self._dedup_messages if k[0] == safe]:
@@ -1346,8 +2098,9 @@ class AgentChatManager:
             self._created_rooms.discard(safe)
             msg_path = self._room_path(safe)
             board_path = self._board_path(safe)
+            cursors_path = self._cursors_path(safe)
             deleted_files = False
-            for path in (msg_path, board_path):
+            for path in (msg_path, board_path, cursors_path):
                 try:
                     if path.exists():
                         path.unlink()
@@ -1366,6 +2119,7 @@ class AgentChatManager:
                 self._session_member.pop(key, None)
             for key in [k for k in self._read_cursors if k[0] == safe]:
                 self._read_cursors.pop(key, None)
+            self._loaded_cursor_rooms.discard(safe)
             for key in [k for k in self._session_notice_cursor if k[1] == safe]:
                 self._session_notice_cursor.pop(key, None)
             for key in [k for k in self._dedup_messages if k[0] == safe]:
@@ -1512,20 +2266,35 @@ class AgentChatManager:
             op = str(args.get("board_op") or "get").strip().lower()
             files = _normalize_str_list(args.get("files")) if "files" in args else None
             blocked_by = _normalize_str_list(args.get("blocked_by")) if "blocked_by" in args else None
+            artifacts = _normalize_str_list(args.get("artifacts"), max_items=MAX_TASK_ARTIFACTS, max_len=300) if "artifacts" in args else None
+            owner_arg: str | None = None
+            if "task_owner" in args:
+                owner_arg = str(args.get("task_owner") or "")
+            elif "assignee" in args:
+                owner_arg = str(args.get("assignee") or "")
+            exp_ver = _parse_optional_int(args.get("expected_version")) if "expected_version" in args else None
             with self._lock:
                 self._created_rooms.add(room)
                 res = self._update_board_locked(
                     room,
                     op=op,
                     actor=sender,
+                    actor_agent_id=agent_id,
                     pinned_note=args.get("pinned_note") if "pinned_note" in args else None,
                     task_id=str(args.get("task_id") or ""),
                     task_title=str(args.get("task_title") or ""),
-                    task_owner=str(args.get("task_owner") or "") if "task_owner" in args else None,
+                    task_owner=owner_arg,
                     task_status=str(args.get("task_status") or ""),
                     files=files,
                     blocked_by=blocked_by,
                     task_note=str(args.get("task_note")) if "task_note" in args and args.get("task_note") is not None else None,
+                    acceptance=str(args.get("acceptance")) if "acceptance" in args and args.get("acceptance") is not None else None,
+                    deliverable=str(args.get("deliverable")) if "deliverable" in args and args.get("deliverable") is not None else None,
+                    artifacts=artifacts,
+                    reviewer=str(args.get("reviewer")) if "reviewer" in args and args.get("reviewer") is not None else None,
+                    review_note=str(args.get("review_note") if args.get("review_note") is not None else args.get("reason")) if ("review_note" in args or "reason" in args) and (args.get("review_note") is not None or args.get("reason") is not None) else None,
+                    expected_version=exp_ver,
+                    force=bool(args.get("force", False)),
                 )
                 messages = self._read_room_messages_locked(room)
                 last_seq = int(messages[-1]["seq"]) if messages else 0
@@ -1540,8 +2309,47 @@ class AgentChatManager:
                     session_tag=session_tag,
                     last_seq=last_seq,
                 )
-            if op != "get":
+            if res.get("ok") is False:
+                return {"room": room, **res}
+            if op not in {"get", "inbox"}:
                 self._publish_chat_event(room, last_seq)
+                if args.get("announce", True) and isinstance(res.get("task"), dict):
+                    t = res["task"]
+                    tid = str(t.get("id") or "")
+                    title = str(t.get("title") or tid)
+                    t_owner = str(t.get("owner") or "")
+                    t_reviewer = str(t.get("reviewer") or "")
+                    if op == "assign":
+                        mention_txt = f"@{t_owner} " if t_owner else ""
+                        notice = f"[工单派发] {mention_txt}#{tid}「{title}」已派发（v{t.get('version', 1)}）"
+                    elif op == "claim":
+                        target = str(t.get("reviewer") or t.get("assigned_by") or "")
+                        mention_txt = f"@{target} " if target else ""
+                        notice = f"[工单认领] {mention_txt}{sender} 已认领 #{tid}「{title}」（v{t.get('version', 1)}）"
+                    elif op == "submit":
+                        mention_txt = f"@{t_reviewer} " if t_reviewer else ""
+                        notice = f"[工单提交] {mention_txt}#{tid}「{title}」已提交待验收：{str(t.get('deliverable') or '')[:120]}"
+                    elif op == "accept":
+                        mention_txt = f"@{t_owner} " if t_owner else ""
+                        notice = f"[工单验收通过] {mention_txt}#{tid}「{title}」已通过验收。"
+                    elif op == "reject":
+                        mention_txt = f"@{t_owner} " if t_owner else ""
+                        notice = f"[工单打回] {mention_txt}#{tid}「{title}」需返工：{str(t.get('review_note') or '')[:120]}"
+                    else:
+                        notice = ""
+                    if notice:
+                        sent_msg, _, _, _ = self._create_message(
+                            room,
+                            sender=sender,
+                            text=notice,
+                            agent_id=agent_id,
+                            explicit_agent_id=explicit_agent_id,
+                            role=role,
+                            avatar=avatar,
+                            client=client,
+                            session_tag=session_tag,
+                        )
+                        res["announced_msg"] = sent_msg
             return {"ok": True, "room": room, **res}
 
         if action == "read":
@@ -1612,6 +2420,21 @@ class AgentChatManager:
             )
             wait_raw = args.get("wait_seconds")
             wait_seconds = 0 if wait_raw is None else int(wait_raw)
+            if deduped and wait_seconds <= 0:
+                payload = {
+                    "ok": True,
+                    "room": room,
+                    "agent_id": agent_id,
+                    "status": "deduped",
+                    "deduped": True,
+                    "sent": sent_msg,
+                    "incoming": [],
+                    "last_seq": new_seq,
+                    "participants": self.list_participants(room),
+                }
+                if conflict_warning:
+                    payload["conflict_warning"] = conflict_warning
+                return payload
             status, incoming, skipped, last_seq, msg_by_seq = self._wait_for_incoming(
                 room,
                 sender=sender,

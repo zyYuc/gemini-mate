@@ -81,6 +81,50 @@ class TimeMachineTests(unittest.TestCase):
         self.service.time_machine.restore(checkpoint["id"])
         self.assertEqual(target.read_text(encoding="utf-8"), "manual-checkpoint-content")
 
+    def test_restore_oldest_snapshot_at_capacity_remains_undoable(self):
+        from core.time_machine import MAX_AUTO_SNAPSHOTS
+
+        target = self.workspace_path / "capacity.txt"
+        first_snapshot = None
+        for index in range(MAX_AUTO_SNAPSHOTS):
+            target.write_text(f"version-{index}", encoding="utf-8")
+            snapshot = self.service.time_machine.before_write(target)
+            if index == 0:
+                first_snapshot = snapshot
+        self.assertIsNotNone(first_snapshot)
+        current_contents = target.read_text(encoding="utf-8")
+
+        self.service.time_machine.restore(first_snapshot["id"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "version-0")
+        entries = self.service.time_machine._entries()
+        self.assertEqual(len([item for item in entries if item.get("kind") == "automatic"]), MAX_AUTO_SNAPSHOTS)
+        undo_snapshot = entries[-1]
+        self.assertEqual(undo_snapshot["path"], str(target.resolve()))
+        self.service.time_machine.restore(undo_snapshot["id"])
+        self.assertEqual(target.read_text(encoding="utf-8"), current_contents)
+
+    def test_invalid_snapshot_does_not_evict_automatic_history(self):
+        from core.time_machine import MAX_AUTO_SNAPSHOTS
+
+        target = self.workspace_path / "invalid.txt"
+        target.write_text("original", encoding="utf-8")
+        invalid_snapshot = self.service.time_machine.before_write(target)
+        for index in range(MAX_AUTO_SNAPSHOTS - 1):
+            other = self.workspace_path / f"filler-{index}.txt"
+            other.write_text(f"filler-{index}", encoding="utf-8")
+            self.service.time_machine.before_write(other)
+        blob = self.service.time_machine.blobs / f"{invalid_snapshot['digest']}.z"
+        blob.unlink()
+        target.write_text("current", encoding="utf-8")
+        before_ids = [item["id"] for item in self.service.time_machine._entries()]
+
+        with self.assertRaises(FileNotFoundError):
+            self.service.time_machine.restore(invalid_snapshot["id"])
+
+        self.assertEqual(target.read_text(encoding="utf-8"), "current")
+        self.assertEqual([item["id"] for item in self.service.time_machine._entries()], before_ids)
+        self.assertEqual(len(before_ids), MAX_AUTO_SNAPSHOTS)
+
     def test_workflow_guide_prefers_status_md_when_configured(self):
         (self.workspace_path / "AGENTS.md").write_text("# 规则\n收工同步更新 `tasks/STATUS.md`。\n", encoding="utf-8")
         hint = self.service.workflow.after_change()

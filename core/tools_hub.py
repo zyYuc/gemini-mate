@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .guard import Guard
@@ -173,18 +175,34 @@ class ExtensionHub:
         if kind == "builtin":
             if self.builtins is None:
                 raise RuntimeError("内置扩展模块尚未初始化")
+            started = time.monotonic()
             result = self.builtins.call(item["id"], call_args)
-            self.ledger.record({"tool": "extension_hub", "target": item["id"], "workspace": str(self.workspace.root) if self.workspace.root else None})
+            duration_ms = int((time.monotonic() - started) * 1000)
+            # 查询和终止返回目标任务的状态，不能把它再记成一次任务结果。
+            outcome = result
+            if item["id"] in {"tool:job_status", "tool:job_output", "tool:job_kill"} and isinstance(result, dict):
+                outcome = {k: result[k] for k in ("ok", "error", "isError") if k in result}
+            self.ledger.record({
+                "tool": "extension_hub", "target": item["id"],
+                "workspace": str(self.workspace.root) if self.workspace.root else None,
+                "duration_ms": duration_ms, "status": self.ledger.result_status(outcome),
+            })
             return result
         if kind == "ssh":
             command = str(call_args.get("command") or "")
             timeout = int(call_args.get("timeout") or 20)
             result = self.remote.run_command(item["name"], command, timeout=timeout)
+            rc = result.get("exit_code")
             self.ledger.record({
                 "tool": "extension_hub",
                 "target": f"{item['id']} {command}",
                 "workspace": str(self.workspace.root) if self.workspace.root else None,
-                "duration_ms": result.get("duration_ms"),
+                "duration_ms": max(1, int(result.get("duration_ms") or 0)),
+                "exit_code": rc,
+                "timed_out": rc == 124,
+                "used_fallback": bool(result.get("used_fallback")),
+                "status": "completed" if rc == 0 else ("timed_out" if rc == 124 else ("failed" if isinstance(rc, int) else "unknown")),
+                "full_log": Path(str(result["full_log"])).name if result.get("full_log") else None,
             })
             return result
         raise ValueError(f"未知扩展类型：{kind}")

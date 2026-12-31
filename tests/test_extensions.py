@@ -58,6 +58,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in skills_listed["items"]], ["demo-skill"])
         direct = self.service.call_tool("skills", {"action": "read", "name": "demo-skill"})
         self.assertIn("Follow the demo checklist", direct["content"])
+        self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "completed")
 
         self.service.skills.set_enabled("demo-skill", False)
         self.assertNotIn("skills", {tool["name"] for tool in self.service.tool_definitions()})
@@ -111,6 +112,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             "action": "call", "name": row["name"], "arguments": {"path": "."},
         })
         self.assertEqual(listed_files["root"], ".")
+        self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "completed")
 
         self.service.remote.upsert_host({
             "alias": "list_files", "target": "tester@127.0.0.1", "access": "readonly",
@@ -192,6 +194,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
         self.assertEqual(inspected["item"]["inputSchema"], {"type": "object"})
         res = self.service.call_tool("external_mcp", {"action": "call", "server": "mock_stdio", "tool": "echo", "arguments": {"msg": "hi"}})
         self.assertEqual(res["echoed"], {"msg": "hi"})
+        self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "completed")
 
         class MockHttpMcp(BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -279,6 +282,9 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             self.assertGreaterEqual(long_out["omitted_bytes"], long_out["omitted_chars"])
             self.assertIn("read_folded_log", long_out["truncation_hint"])
             self.assertTrue(Path(long_out["full_log"]).is_file())
+            ledger_log = self.service.ledger.events(limit=1)[0]["full_log"]
+            self.assertEqual(ledger_log, Path(long_out["full_log"]).name)
+            self.assertNotEqual(ledger_log, long_out["full_log"])
 
             sliced = self.service.call_tool(
                 "extension_hub",
@@ -286,6 +292,32 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             )
             self.assertEqual(sliced["matched"], 1)
             self.assertIn("TAIL_MARKER_99", sliced["content"])
+
+    def test_ledger_report_respects_selection_and_recent_limit(self):
+        now = time.time()
+        for age in (45, 10, 1):
+            self.service.ledger.record({"tool": "read", "target": f"样本-{age}日", "timestamp": now - age * 86400})
+        console = create_console_server(self.service, "127.0.0.1", 0, mcp_port=28890)
+        threading.Thread(target=console.serve_forever, daemon=True).start()
+        self.addCleanup(console.server_close)
+        self.addCleanup(console.shutdown)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base = f"http://127.0.0.1:{console.server_address[1]}/api/"
+        for period, expected in (("7d", 1), ("30d", 2), ("all", 3), ("invalid", 1)):
+            with self.subTest(period=period):
+                with opener.open(base + "ledger?period=" + period, timeout=3) as response:
+                    ledger = json.load(response)
+                with opener.open(base + "report?period=" + period, timeout=3) as response:
+                    report = json.load(response)["markdown"]
+                self.assertEqual(ledger["calls"], expected)
+                self.assertIn(f"统计周期：`{ledger['period']}`", report)
+                self.assertIn(f"总调用次数：{expected}", report)
+                self.assertEqual(report.count("样本-"), expected)
+                self.assertEqual(sum(day["count"] for day in ledger["daily"]), 2)
+        limited = self.service.ledger.export_markdown("all", limit=1)
+        self.assertIn("样本-1日", limited)
+        self.assertNotIn("样本-10日", limited)
+        self.assertIn("总调用次数：3", limited)
 
     def test_ledger_aggregation_and_console_api(self):
         self.service.call_tool("write", {"path": "hello.txt", "content": "one\ntwo\n"})
@@ -355,6 +387,76 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             self.assertEqual(mounted_home["alias"], "home")
             with self.assertRaises(Exception):
                 self.service.workspace.add_mount("badssh", parent_of_ssh / ".ssh", read_only=True)
+
+    def test_ledger_failure_status_and_slow_ssh_cache(self):
+        w_res = self.service.call_tool("write", {"path": "dur.txt", "content": "a\nb\n"})
+        self.assertIn("duration_ms", w_res["event"])
+        e_res = self.service.call_tool("edit", {"path": "dur.txt", "old_string": "b", "new_string": "c"})
+        self.assertIn("duration_ms", e_res["event"])
+
+        self.service.ledger.record({"tool": "bash", "target": "exit 2", "duration_ms": 150, "exit_code": 2, "status": "failed"})
+        self.service.ledger.record({"tool": "remote_ssh", "target": "demo: sleep 30", "duration_ms": 9500, "exit_code": 124, "timed_out": True, "status": "timed_out"})
+
+        agg = self.service.ledger.aggregate("7d")
+        self.assertEqual(agg["failed"], 2)
+        self.assertEqual(agg["slow_commands"][0]["tool"], "remote_ssh")
+        self.assertEqual(agg["slow_commands"][0]["duration_ms"], 9500)
+
+        failed_events = self.service.ledger.events(limit=20, category="failed")
+        self.assertEqual(len(failed_events), 2)
+        ssh_events = self.service.ledger.events(limit=20, category="remote_ssh")
+        self.assertEqual(len(ssh_events), 1)
+
+        md = self.service.ledger.export_markdown("7d")
+        self.assertIn("失败 / 超时：2", md)
+        self.assertIn("失败(退出码 2)", md)
+        self.assertIn("超时", md)
+
+    def test_remote_ssh_nonzero_and_legacy_unknown_status(self):
+        self.service.remote.upsert_host({"alias": "ledger_box", "target": "tester@127.0.0.1", "access": "readonly"})
+        mock_ssh = self.base / "mock_ssh_exit.py"
+        mock_ssh.write_text("#!/usr/bin/env python3\nprint('remote failed')\nraise SystemExit(9)\n", encoding="utf-8")
+        mock_ssh.chmod(0o755)
+        with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(mock_ssh)}):
+            result = self.service.call_tool("remote_ssh", {"action": "run", "host": "ledger_box", "command": "uptime"})
+        self.assertEqual(result["exit_code"], 9)
+        event = self.service.ledger.events(limit=1)[0]
+        self.assertEqual(event["exit_code"], 9)
+        self.assertEqual(event["status"], "failed")
+        self.assertEqual(self.service.ledger.aggregate("7d")["failed"], 1)
+
+        self.service.ledger.record({"tool": "bash", "target": "legacy-no-result", "timestamp": time.time() - 3})
+        self.assertIn("结果未知", self.service.ledger.export_markdown("all"))
+
+    def test_ledger_legacy_success_boundaries_and_returned_tool_errors(self):
+        legacy = [
+            ("read", "legacy-read-known"),
+            ("write", "legacy-write-known"),
+            ("edit", "legacy-edit-known"),
+            ("skills", "legacy-skill-known"),
+            ("external_mcp", "legacy-mcp-known"),
+            ("extension_hub", "tool:read_batch legacy-builtin-known"),
+            ("bash", "legacy-bash-command"),
+            ("remote_ssh", "legacy-host: uptime"),
+            ("extension_hub", "ssh:legacy-host uptime"),
+        ]
+        for tool, target in legacy:
+            self.service.ledger.record({"tool": tool, "target": target})
+        report = self.service.ledger.export_markdown("all")
+        for _tool, target in legacy[:4]:
+            line = next(line for line in report.splitlines() if target in line)
+            self.assertIn("(`成功`)", line)
+        for _tool, target in legacy[4:]:
+            line = next(line for line in report.splitlines() if target in line)
+            self.assertIn("(`结果未知`)", line)
+
+        with patch.object(self.service.builtins, "call", return_value={"isError": True, "message": "tool failed"}):
+            self.service.extension_hub.call({"action": "call", "name": "tool:list_files", "arguments": {"path": "."}})
+        self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "failed")
+
+        with patch.object(self.service.mcps, "call_tool", return_value={"isError": True, "message": "mcp failed"}):
+            self.service._call_external_mcp({"action": "call", "server": "mock", "tool": "failed_tool", "arguments": {}})
+        self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "failed")
 
     def test_skill_symlink_merge_series_group_and_batch_toggle(self):
         real_store = self.base / "shared_store"
@@ -983,6 +1085,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             self.assertIn("FALLBACK_OK:testuser@192.0.2.11:uptime", ran["stdout"])
 
             tested = self.service.call_tool("remote_ssh", {"action": "test", "host": "test_box"})
+            self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "completed")
             self.assertTrue(tested["ok"])
             self.assertTrue(tested["used_fallback"])
             self.assertEqual(tested["used_target"], "testuser@192.0.2.11")
@@ -1018,6 +1121,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(boot_ssh)}):
                 waited = self.service.call_tool("remote_ssh", {"action": "wait_reachable", "host": "boot_box", "timeout": 10, "interval": 2})
             self.assertTrue(waited["reachable"])
+            self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "completed")
             self.assertGreaterEqual(waited["attempts"], 2)
 
             # 测试 wait_reachable 始终不可达时干净返回 reachable=False
@@ -1027,6 +1131,7 @@ class ExtensionsAndConsoleTests(unittest.TestCase):
             with patch.dict(os.environ, {"GEMINIMATE_SSH_BIN": str(dead_ssh)}):
                 timed_out = self.service.call_tool("remote_ssh", {"action": "wait_reachable", "host": "boot_box", "timeout": 5, "interval": 2})
             self.assertFalse(timed_out["reachable"])
+            self.assertEqual(self.service.ledger.events(limit=1)[0]["status"], "timed_out")
             self.assertIn("No route to host", timed_out["last_error"])
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .guard import Guard
+from .log_retention import LogRetention
 from .platform_compat import IS_WINDOWS, current_username, popen_group_kwargs, safe_chmod, terminate_process_tree
 from .storage import data_root, load_config, load_json, save_json, update_config
 
@@ -405,11 +406,11 @@ class RemoteSshManager:
             f"BatchMode={'yes' if batch_mode else 'no'}",
             "-o",
             f"ConnectTimeout={connect_timeout}",
-            "-o",
-            "StrictHostKeyChecking=accept-new",
-            "-p",
-            str(spec.get("port", 22)),
         ])
+        for option, value in (("ServerAliveInterval", "15"), ("ServerAliveCountMax", "3")):
+            if not RemoteSshManager._ssh_config_mentions_option(option):
+                argv.extend(["-o", f"{option}={value}"])
+        argv.extend(["-o", "StrictHostKeyChecking=accept-new", "-p", str(spec.get("port", 22))])
         if not batch_mode:
             argv.extend(["-o", "NumberOfPasswordPrompts=1"])
         if spec.get("auth_type") == "password":
@@ -420,6 +421,47 @@ class RemoteSshManager:
             argv.extend(["-o", f"ProxyCommand={spec['proxy_command']}"])
         argv.extend([str(spec["target"]), remote_command])
         return argv
+
+    @staticmethod
+    def _ssh_config_mentions_option(option: str) -> bool:
+        """若用户 SSH 配置声明了该项，避免用命令行默认值覆盖它。"""
+        env_config = os.environ.get("GEMINIMATE_SSH_CONFIG")
+        roots = [Path(env_config).expanduser()] if env_config else [Path.home() / ".ssh" / "config"]
+        system_config = Path("/etc/ssh/ssh_config")
+        if system_config.is_file():
+            roots.append(system_config)
+        visited: set[Path] = set()
+        wanted = option.lower()
+
+        def scan(path: Path) -> bool:
+            try:
+                resolved = path.resolve()
+                if resolved in visited or not resolved.is_file():
+                    return False
+                visited.add(resolved)
+                lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                return False
+            for raw_line in lines:
+                line = raw_line.split("#", 1)[0].strip()
+                parts = line.split(None, 1)
+                if len(parts) == 1 and "=" in parts[0]:
+                    parts = parts[0].split("=", 1)
+                if len(parts) != 2:
+                    continue
+                key, value = parts[0].lower(), parts[1].strip()
+                if key == wanted:
+                    return True
+                if key == "include":
+                    for pattern in shlex.split(value):
+                        include = Path(pattern).expanduser()
+                        if not include.is_absolute():
+                            include = resolved.parent / include
+                        if any(scan(Path(match)) for match in sorted(glob.glob(str(include)))):
+                            return True
+            return False
+
+        return any(scan(root) for root in roots)
 
     @staticmethod
     def _fallback_spec(spec: dict[str, Any]) -> dict[str, Any] | None:
@@ -615,6 +657,9 @@ class RemoteSshManager:
             log_content = raw_stdout if not raw_stderr else (f"{raw_stdout}\n[stderr]\n{raw_stderr}" if raw_stdout else f"[stderr]\n{raw_stderr}")
             full_log_path.write_text(log_content, encoding="utf-8")
             safe_chmod(full_log_path, 0o600)
+            retention = LogRetention.from_environment(log_dir)
+            if retention is not None:
+                retention.schedule()
             payload["omitted_chars"] = omitted_chars
             payload["omitted_bytes"] = omitted_bytes
             payload["full_log"] = str(full_log_path)

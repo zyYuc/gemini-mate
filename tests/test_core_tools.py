@@ -33,10 +33,15 @@ class CoreToolsTests(unittest.TestCase):
         self.service = GeminiMateService(self.workspace_path)
 
     def test_read_write_and_unique_edit(self):
-        self.service.tools.write("notes.txt", "alpha\nbeta\n")
+        written = self.service.tools.write("notes.txt", "alpha\nbeta\n")
         result = self.service.tools.edit("notes.txt", "beta", "gamma")
         self.assertIn("-beta", result["diff"])
         self.assertEqual((self.workspace_path / "notes.txt").read_text(), "alpha\ngamma\n")
+        read = self.service.tools.read("notes.txt")
+        self.assertEqual(written["event"]["status"], "completed")
+        self.assertEqual(result["event"]["status"], "completed")
+        self.assertEqual(self.service.ledger.events(query="completed", limit=None)[-1]["tool"], "read")
+        self.assertEqual(read["result"]["content"], "1: alpha\n2: gamma")
         with self.assertRaisesRegex(ValueError, "唯一匹配"):
             self.service.tools.edit("notes.txt", "a", "one")
 
@@ -680,6 +685,28 @@ class CoreToolsTests(unittest.TestCase):
         out = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_output", "arguments": {"job_id": jid}})
         self.assertIn("JOB_LINE_1", out["output"])
         self.assertIn("JOB_LINE_2", out["output"])
+        def events_for_job(query=""):
+            return [item for item in self.service.ledger.events(query=query, limit=None)
+                    if item.get("event_id") == started["event"]["event_id"]]
+
+        job_events = events_for_job()
+        self.assertEqual(len(job_events), 1)
+        self.assertEqual(job_events[0]["exit_code"], 0)
+        self.assertEqual(job_events[0]["status"], "completed")
+        self.assertEqual(job_events[0]["full_log"], started["log_file"])
+        self.assertGreater(job_events[0]["duration_ms"], 0)
+        self.assertEqual(events_for_job("running"), [])
+        self.assertEqual(events_for_job("completed"), job_events)
+        queries = self.service.ledger.events(category="extension_hub", limit=None)
+        self.assertTrue(queries)
+        self.assertTrue(all(item["status"] == "completed" for item in queries))
+
+        failed = self.service.call_tool("bash", {"command": "exit 7"})
+        self.assertEqual(failed["exit_code"], 7)
+        failed_event = self.service.ledger.events(limit=1)[0]
+        self.assertEqual(failed_event["exit_code"], 7)
+        self.assertEqual(failed_event["status"], "failed")
+        self.assertIn("失败(退出码 7)", self.service.ledger.export_markdown("all"))
 
         # 测试 job_kill 终止长期后台任务
         long_job = self.service.call_tool("bash", {
@@ -688,9 +715,16 @@ class CoreToolsTests(unittest.TestCase):
         })
         killed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_kill", "arguments": {"job_id": long_job["job_id"]}})
         self.assertTrue(killed["killed"])
-        time.sleep(0.2)
-        st_killed = self.service.call_tool("extension_hub", {"action": "call", "name": "tool:job_status", "arguments": {"job_id": long_job["job_id"]}})
-        self.assertEqual(st_killed["status"], "killed")
+        deadline = time.monotonic() + 5
+        while self.service.tools.job_status(long_job["job_id"])["status"] == "running":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        for name in ("tool:job_status", "tool:job_output"):
+            result = self.service.call_tool("extension_hub", {"action": "call", "name": name, "arguments": {"job_id": long_job["job_id"]}})
+            self.assertEqual(result["status"], "killed")
+        # 一次退出码 7 和一次终止。成功查看失败任务不能重复累计失败次数。
+        self.assertEqual(self.service.ledger.aggregate("all")["failed"], 2)
+        self.assertEqual(self.service.ledger.events(category="extension_hub", query="running"), [])
 
     def test_bash_cancel_event_terminates_running_subprocess(self):
         import threading

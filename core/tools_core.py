@@ -19,6 +19,7 @@ from typing import Any
 
 from .guard import Guard
 from .ledger import Ledger
+from .log_retention import LogRetention, find_managed_log
 from .platform_compat import (
     IS_MACOS,
     IS_WINDOWS,
@@ -49,6 +50,10 @@ class CoreTools:
         self.workflow = workflow
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
+        log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
+        self.log_retention = LogRetention.from_environment(log_dir)
+        if self.log_retention is not None:
+            self.log_retention.schedule()
 
     def read(self, path: str, offset: int = 1, limit: int = 800) -> dict[str, Any]:
         self.guard.authorize("read", path, risky=False)
@@ -119,21 +124,24 @@ class CoreTools:
                 "has_more": has_more,
                 "truncated": truncated,
             }
-        event = {"tool": "read", "target": path, "duration_ms": int((time.monotonic() - started) * 1000), "workspace": str(self.workspace.root) if self.workspace.root else None}
+        event = {"tool": "read", "target": path, "duration_ms": int((time.monotonic() - started) * 1000), "workspace": str(self.workspace.root) if self.workspace.root else None, "status": "completed"}
         self.ledger.record(event)
         return {"result": result}
 
     def write(self, path: str, content: str) -> dict[str, Any]:
+        started = time.monotonic()
         target = self.workspace.resolve(path, write=True)
         self.guard.authorize("write", path)
         before = target.read_text(encoding="utf-8") if target.exists() else ""
         snapshot = self.time_machine.before_write(target)
         self._atomic_write(target, content.encode("utf-8"))
         added, removed = self._line_delta(before, content)
-        event = self.ledger.record({"tool": "write", "target": path, "workspace": str(self.workspace.root) if self.workspace.root else None, "added": added, "removed": removed, "snapshot_id": snapshot["id"]})
+        duration_ms = int((time.monotonic() - started) * 1000)
+        event = self.ledger.record({"tool": "write", "target": path, "workspace": str(self.workspace.root) if self.workspace.root else None, "added": added, "removed": removed, "snapshot_id": snapshot["id"], "duration_ms": duration_ms, "status": "completed"})
         return {"path": str(target), "bytes": len(content.encode("utf-8")), "snapshot_id": snapshot["id"], "workflow_hint": self.workflow.after_change(), "event": event}
 
     def edit(self, path: str, old_string: str, new_string: str) -> dict[str, Any]:
+        started = time.monotonic()
         if not old_string:
             raise ValueError("old_string 不能为空")
         target = self.workspace.resolve(path, write=True)
@@ -147,7 +155,8 @@ class CoreTools:
         self._atomic_write(target, updated.encode("utf-8"))
         added, removed = self._line_delta(current, updated)
         diff = "".join(difflib.unified_diff(current.splitlines(keepends=True), updated.splitlines(keepends=True), fromfile="修改前", tofile="修改后"))
-        event = self.ledger.record({"tool": "edit", "target": path, "workspace": str(self.workspace.root) if self.workspace.root else None, "added": added, "removed": removed, "snapshot_id": snapshot["id"]})
+        duration_ms = int((time.monotonic() - started) * 1000)
+        event = self.ledger.record({"tool": "edit", "target": path, "workspace": str(self.workspace.root) if self.workspace.root else None, "added": added, "removed": removed, "snapshot_id": snapshot["id"], "duration_ms": duration_ms, "status": "completed"})
         return {"path": str(target), "snapshot_id": snapshot["id"], "diff": diff, "workflow_hint": self.workflow.after_change(), "event": event}
 
     @staticmethod
@@ -227,6 +236,7 @@ class CoreTools:
             log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
             log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             job_id = f"job-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+            event_id = uuid.uuid4().hex
             log_path = log_dir / f"{job_id}.log"
             log_path.write_text("", encoding="utf-8")
             safe_chmod(log_path, 0o600)
@@ -313,22 +323,42 @@ class CoreTools:
                         pass
                 finished_wall = time.time()
                 duration_ms = int((time.monotonic() - started_mono) * 1000)
+                final_status = "exited"
                 with self._jobs_lock:
                     rec = self._jobs.get(job_id)
                     if rec is not None:
                         if rec.get("kill_requested"):
-                            rec["status"] = "killed"
+                            final_status = "killed"
                         elif timed_out:
-                            rec["status"] = "timed_out"
+                            final_status = "timed_out"
                         else:
-                            rec["status"] = "exited"
-                        rec["exit_code"] = rc
-                        rec["finished_at"] = finished_wall
-                        rec["duration_ms"] = duration_ms
+                            final_status = "exited"
                         rec["process"] = None
+                # 先完成记账，再向查询者发布终态。写盘期间不占用其他任务共用的锁。
+                try:
+                    self.ledger.update(event_id, {
+                        "duration_ms": max(1, duration_ms),
+                        "exit_code": rc,
+                        "timed_out": timed_out,
+                        "status": ("completed" if rc == 0 else "failed") if final_status == "exited" else final_status,
+                        "denied": False,
+                    })
+                finally:
+                    with self._jobs_lock:
+                        if rec is not None:
+                            rec.update(status=final_status, exit_code=rc, finished_at=finished_wall, duration_ms=duration_ms)
 
+        event = self.ledger.record({
+            "event_id": event_id,
+            "tool": "bash",
+            "target": f"[background:{job_id}] {command}",
+            "workspace": str(root),
+            "duration_ms": 0,
+            "status": "running",
+            "full_log": log_path.name,
+            "denied": False,
+        })
         threading.Thread(target=_worker, name=f"gm-{job_id}", daemon=True).start()
-        event = self.ledger.record({"tool": "bash", "target": f"[background] {command}", "workspace": str(root), "duration_ms": 0, "denied": False})
         return {
             "job_id": job_id,
             "status": "running",
@@ -463,6 +493,8 @@ class CoreTools:
             full_log_path.write_text(output, encoding="utf-8")
             safe_chmod(full_log_path, 0o600)
             full_log = str(full_log_path)
+            if self.log_retention is not None:
+                self.log_retention.schedule()
             head_count = max(10, output_limit // 4)
             tail_count = max(10, output_limit - head_count)
             output = "\n".join(
@@ -470,7 +502,19 @@ class CoreTools:
                 + [f"……中间省略 {len(lines) - head_count - tail_count} 行，完整日志已保存为 {full_log_path.name}（可用 extension_hub 调用 tool:read_folded_log 按关键词或行号切片读取）。"]
                 + lines[-tail_count:]
             )
-        event = self.ledger.record({"tool": "bash", "target": command, "workspace": str(root), "duration_ms": duration, "denied": False})
+        timed_out = return_code == 124
+        status = "timed_out" if timed_out else ("cancelled" if return_code == 130 else ("completed" if return_code == 0 else "failed"))
+        event = self.ledger.record({
+            "tool": "bash",
+            "target": command,
+            "workspace": str(root),
+            "duration_ms": max(1, duration),
+            "exit_code": return_code,
+            "timed_out": timed_out,
+            "status": status,
+            "full_log": Path(full_log).name if full_log else None,
+            "denied": False,
+        })
         return {"exit_code": return_code, "output": output, "full_log": full_log, "duration_ms": duration, "event": event, "workflow_hint": self.workflow.after_change() if risky else None}
 
     def _run_bash_subprocess(self, argv: list[str], root: Path, env: dict[str, str], timeout: int) -> tuple[str, int]:
@@ -535,8 +579,12 @@ class CoreTools:
     def read_full_log(name: str) -> str:
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser().resolve(strict=False)
         candidate = (log_dir / Path(name).name).resolve(strict=False)
-        if candidate.parent != log_dir or not candidate.is_file():
+        if candidate.parent == log_dir and candidate.is_file():
+            return candidate.read_text(encoding="utf-8", errors="replace")
+        archived = find_managed_log(log_dir, Path(name).name)
+        if archived is None:
             raise FileNotFoundError("找不到指定的完整日志")
+        candidate = archived
         return candidate.read_text(encoding="utf-8", errors="replace")
 
     @staticmethod

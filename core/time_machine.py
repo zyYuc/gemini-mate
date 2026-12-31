@@ -189,21 +189,26 @@ class TimeMachine:
     def restore(self, snapshot_id: str, fork: bool = False) -> dict[str, Any]:
         entry = self._find(snapshot_id)
         if isinstance(entry.get("files"), list):
-            restored_paths: list[str] = []
+            restore_items: list[tuple[Path, bytes]] = []
             for item in entry["files"]:
                 target = self.workspace.resolve(item["path"], write=True)
+                data = zlib.decompress((self.blobs / f"{item['digest']}.z").read_bytes())
+                restore_items.append((target, data))
+            restored_paths: list[str] = []
+            for target, data in restore_items:
                 if target.exists():
                     self.before_write(target)
-                data = zlib.decompress((self.blobs / f"{item['digest']}.z").read_bytes())
                 self._write_restored_file(target, data)
                 restored_paths.append(str(target))
             handoff = self._fork_note(entry["path"], entry["created_at"], count=len(restored_paths)) if fork else None
             return {"restored": restored_paths, "fork": bool(fork), "handoff": handoff}
         target = self.workspace.resolve(entry["path"], write=True)
+        data = b""
+        if entry.get("existed"):
+            data = zlib.decompress((self.blobs / f"{entry['digest']}.z").read_bytes())
         if target.exists():
             self.before_write(target)
         if entry.get("existed"):
-            data = zlib.decompress((self.blobs / f"{entry['digest']}.z").read_bytes())
             self._write_restored_file(target, data)
         else:
             try:

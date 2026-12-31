@@ -552,6 +552,29 @@ body.mode-magnetic .main-scroll.chat-mode{padding:10px}
 }
 [data-theme="native-dark"] .chat-roster-cnt{background:rgba(255,255,255,.08)}
 .chat-main-col{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.chat-board{flex-shrink:0;border-bottom:1px solid var(--divider);background:var(--bg-card);max-height:34vh;overflow:auto}
+.chat-board details>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;cursor:pointer;list-style:none;font-size:12px;font-weight:700;color:var(--ink-primary)}
+.chat-board details>summary::-webkit-details-marker{display:none}
+.chat-board details>summary::before{content:"＋";font-size:11px;color:var(--ink-muted)}
+.chat-board details[open]>summary::before{content:"−"}
+.chat-board-summary-meta,.chat-board-meta{font-size:10.5px;font-weight:500;color:var(--ink-muted)}
+.chat-board-content{padding:0 12px 10px}
+.chat-board-note{padding:6px 9px;margin:0 0 8px;border-radius:8px;background:var(--accent-soft);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-board-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0 7px;font-size:10.5px;color:var(--ink-muted)}
+.chat-board-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:7px}
+.chat-board-task{min-width:0;padding:8px 9px;border:1px solid var(--border);border-radius:10px;background:var(--bg-canvas)}
+.chat-board-task-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--ink-primary)}
+.chat-board-task-head strong{min-width:0;overflow-wrap:anywhere}
+.chat-board-status{flex-shrink:0;padding:1px 6px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-size:10px}
+.chat-board-meta{margin-top:3px;overflow-wrap:anywhere}
+.chat-board-copy{margin-top:5px;font-size:10.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink-primary)}
+.chat-board-task-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.chat-board-empty{padding:8px 0;color:var(--ink-muted);font-size:11px}
+.chat-task-form{display:flex;flex-direction:column;gap:8px}
+.chat-task-form label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:650}
+.chat-task-form .input{width:100%;font-size:12px}
+.chat-task-delivery{max-height:55vh;overflow:auto;font-size:12px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-task-delivery p{margin:0 0 9px}
 .chat-filter-bar{
   display:none;align-items:center;justify-content:space-between;gap:8px;
   padding:6px 16px;border-bottom:1px solid var(--divider);
@@ -870,6 +893,12 @@ const STATE = {
   chatRoom: localStorage.getItem("gm_chat_room") || "general",
   chatSender: localStorage.getItem("gm_chat_sender") || "",
   chatData: null,
+  chatRoomGeneration: 0,
+  chatRequestSequence: 0,
+  chatSwitchPending: false,
+  chatDrafts: new Map(),
+  chatBoardCollapsed: false,
+  chatBoardExpanded: false,
   chatReplyTo: null,
   ledger: null,
   snapshots: [],
@@ -1106,6 +1135,10 @@ function formatDiff(diffText){
 }
 
 async function switchSection(sec){
+  if(STATE.section === "chat"){
+    STATE.chatRequestSequence++;
+    STATE.chatSwitchPending = false;
+  }
   STATE.section = sec;
   renderChrome();
   try{
@@ -1116,7 +1149,7 @@ async function switchSection(sec){
   }catch(err){
     showToast(err.message, true);
   }
-  renderSection();
+  if(STATE.section === sec) renderSection();
 }
 
 function renderActivity(){
@@ -1172,13 +1205,7 @@ function renderActivity(){
   };
   panel.querySelectorAll("[data-cat]").forEach(b => { b.onclick = () => { STATE.activityCat = b.dataset.cat; renderActivity(); }; });
   $("#chkCollapse").onchange = e => { STATE.collapseReads = e.target.checked; renderActivity(); };
-  $("#btnExportReport").onclick = () => runAction($("#btnExportReport"), async () => {
-    const res = await api("/api/report");
-    openModal(t("export_report"), `<textarea rows="12" readonly>${esc(res.markdown)}</textarea>`, [
-      {label: t("btn_copy"), cls:"btn primary", onClick: () => copyText(res.markdown)},
-      {label: t("btn_close"), cls:"btn", onClick: closeModal},
-    ]);
-  });
+  bindReportButton($("#btnExportReport"));
   panel.querySelectorAll("[data-snap]").forEach(btn => {
     btn.onclick = () => runAction(btn, async () => {
       const diff = await api("/api/snapshots/diff?id=" + encodeURIComponent(btn.dataset.snap));
@@ -1194,6 +1221,16 @@ function renderActivity(){
   });
 }
 
+function bindReportButton(btn){
+  btn.onclick = () => runAction(btn, async () => {
+    const res = await api("/api/report?period=" + encodeURIComponent(STATE.period));
+    openModal(t("export_report"), `<textarea rows="12" readonly>${esc(res.markdown)}</textarea>`, [
+      {label: t("btn_copy"), cls:"btn primary", onClick: () => copyText(res.markdown)},
+      {label: t("btn_close"), cls:"btn", onClick: closeModal},
+    ]);
+  });
+}
+
 function renderLedger(){
   const panel = $("#mainPanel");
   const l = STATE.ledger || {calls:0, net_lines:0, duration_ms:0, denied:0, rolled_back:0, daily:[], projects:[], slow_commands:[]};
@@ -1201,7 +1238,7 @@ function renderLedger(){
   panel.innerHTML = secHeader("nav_ledger") +
     `<div class="card card-pad" style="display:flex;justify-content:space-between;align-items:center"><div class="seg">${[["7d","period_7d"],["30d","period_30d"],["all","period_all"]].map(([p,k]) => `<button type="button" class="${STATE.period===p?"on":""}" data-per="${p}">${esc(t(k))}</button>`).join("")}</div><button type="button" class="btn sm" id="btnRefLedger">${esc(t("btn_refresh"))}</button></div>` +
     `<div class="grid-4">` +
-    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_calls"))}</div><div class="kpi-val">${l.calls||0}</div></div>` +
+    `<div class="kpi"><div class="kpi-label">${esc(t("kpi_calls"))}</div><div class="kpi-val">${l.calls||0}</div><div class="row-sub">${esc(t("kpi_failed_calls"))} · ${l.failed ?? "—"}</div></div>` +
     `<div class="kpi"><div class="kpi-label">${esc(t("kpi_net_lines"))}</div><div class="kpi-val">${l.net_lines>=0?"+"+(l.net_lines||0):l.net_lines}</div></div>` +
     `<div class="kpi"><div class="kpi-label">${esc(t("kpi_duration"))}</div><div class="kpi-val">${Math.round((l.duration_ms||0)/1000)}s</div></div>` +
     `<div class="kpi"><div class="kpi-label">${esc(t("kpi_guards"))}</div><div class="kpi-val">${l.denied||0} / ${l.rolled_back||0}</div></div>` +
@@ -1209,10 +1246,15 @@ function renderLedger(){
     `<div class="card card-pad"><div class="row-title">${esc(t("chart_daily"))}</div><div class="bars">${(l.daily||[]).map(d => `<div class="bar-col" title="${esc(d.date)}: ${d.count}"><div class="bar-fill" style="height:${Math.max(4, Math.round((d.count||0)/maxDay*80))}px"></div><div class="bar-lbl">${esc((d.date||"").slice(8))}</div></div>`).join("")}</div></div>` +
     `<div class="grid-2">` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("chart_projects"))}</div></div>${(l.projects||[]).map(p => `<div class="row"><span class="row-sub">${esc(p.workspace)}</span><span class="badge">${p.lines}</span></div>`).join("") || "<div class='card-pad row-sub'>-</div>"}</div>` +
-    `<div class="card"><div class="row"><div class="row-title">${esc(t("chart_slow"))}</div></div>${(l.slow_commands||[]).map(c => `<div class="row"><span class="row-sub mono">${esc(c.command)}</span><span class="badge">${c.duration_ms}ms</span></div>`).join("") || "<div class='card-pad row-sub'>-</div>"}</div>` +
+    `<div class="card"><div class="row"><div class="row-title">${esc(t("chart_slow"))}</div></div>${(l.slow_commands||[]).map(c => `<div class="row">${c.tool === "remote_ssh" ? `<span class="badge">${esc(t("ledger_remote"))}</span>` : ""}<span class="row-sub mono">${esc(c.command)}</span><span class="badge">${c.duration_ms}ms</span></div>`).join("") || "<div class='card-pad row-sub'>-</div>"}</div>` +
     `</div>`;
-  panel.querySelectorAll("[data-per]").forEach(b => { b.onclick = () => runAction(b, async () => { STATE.period = b.dataset.per; await loadLedger(); renderLedger(); }); });
-  $("#btnRefLedger").onclick = () => runAction($("#btnRefLedger"), async () => { await loadLedger(); renderLedger(); });
+  $("#secRight").innerHTML = `<button type="button" class="btn sm" id="btnLedgerReport">${esc(t("export_report"))}</button>`;
+  bindReportButton($("#btnLedgerReport"));
+  const reload = (btn, period) => runAction(btn, async () => {
+    if(await loadLedger(period) && STATE.section === "ledger") renderLedger();
+  });
+  panel.querySelectorAll("[data-per]").forEach(b => { b.onclick = () => reload(b, b.dataset.per); });
+  $("#btnRefLedger").onclick = () => reload($("#btnRefLedger"), STATE.period);
 }
 
 function renderTimeMachine(){
@@ -2960,10 +3002,145 @@ function buildChatInvitePrompt(room, data){
   });
   if(STATE.lang === "en-US"){
     const avoid = taken.length ? ` Existing members in this room: ${taken.join(", ")} — pick a different name.` : "";
-    return `Please join the GeminiMate multi-agent chatroom "${r}" using extension_hub -> tool:agent_chat (or ext_tool_agent_chat if pinned).\nChoose your own short, distinctive sender name based on your real model identity or role (e.g., Claude-Opus, GPT-5, Gemini-Pro, DeepSeek), and derive a stable lowercase agent_id from it (e.g., claude-opus) so reconnecting never creates duplicates.${avoid}\nSend a brief introduction with action="send", room="${r}", sender=<your name>, agent_id=<your id>, skip_history=true, wake_on="mentions_or_host", wait_seconds=50 (stay under 55s to avoid web 60s timeout).\nWhenever status="new_messages", think deeply and provide thorough, detailed, high-quality answers or code, then reply with action="send", your same sender and agent_id, wake_on="mentions_or_host", wait_seconds=50 to stay on duty.\nIf status="timeout_poll_again", immediately call action="wait" with your same sender, agent_id, wake_on="mentions_or_host", wait_seconds=50 again, until I say stop.`;
+    return `Please join the GeminiMate multi-agent chatroom "${r}" using extension_hub -> tool:agent_chat (or ext_tool_agent_chat if pinned).\nChoose a distinctive sender based on your real model identity and derive a stable lowercase hyphenated agent_id. Keep the same identity after reconnecting.${avoid}\nOn first joining, introduce yourself with action="send", room="${r}", sender, agent_id and wait_seconds=0. On every notification or reconnect, use action="board", board_op="inbox", then board_op="get" to check your assignment, acceptance criteria, dependencies and review_note. Claim open work with board_op="claim". Resume returned work without claiming again. Use board_op="submit" with a fresh deliverable and artifacts. Include the latest expected_version on every update and refresh on conflict. The local lead handles review. Stop after submission or if there is no actionable work. Do not poll.`;
   }
   const avoid = taken.length ? `当前房间已有成员：${taken.join("、")}，请避免重名。` : "";
-  return `请使用 GeminiMate 的 extension_hub 调用 tool:agent_chat（如果已置顶则直接调 ext_tool_agent_chat）进入共享群聊房间「${r}」。\n请先根据你真实的模型身份或定位，自拟一个简短易辨认的专属昵称作为 sender（如 Claude-Opus、GPT-5、Gemini-Pro、DeepSeek），并将其转为小写连字符形式作为稳定 agent_id 全程沿用（改名重连不重复分身）。${avoid}\n调用 action="send", room="${r}", sender=<你自拟的昵称>, agent_id=<你固定的ID>, skip_history=true, wake_on="mentions_or_host", wait_seconds=50 发一句报到并进入定向值班（跳过旧历史，仅被 @自己/@all 或主持人发言时唤醒；单次保持 50 秒避开网页端 60 秒硬超时）。\n收到 status="new_messages" 时，请充分深入思考、给出详尽完整的高质量方案/分析/代码，并用你相同的 sender 和 agent_id、wake_on="mentions_or_host", wait_seconds=50 继续值班。\n如果返回 status="timeout_poll_again"，只是暂时没人找你：不要总结、不要结束回复，立刻调用 action="wait"、你相同的 sender、agent_id、wake_on="mentions_or_host"、wait_seconds=50 继续等，直到我喊停。`;
+  return `请使用 GeminiMate 的 extension_hub 调用 tool:agent_chat（已置顶时可直接调 ext_tool_agent_chat）加入房间「${r}」。\n请根据真实模型身份自拟独特 sender，并派生小写连字符形式的稳定 agent_id；重连时沿用同一身份。${avoid}\n初次加入时用 action="send"、room="${r}"、sender、agent_id、wait_seconds=0 报到。收到通知或重连后先查 action="board"、board_op="inbox"，再用 board_op="get" 核对自己的工单、验收标准 acceptance、前置任务和退回意见 review_note。待接单时用 board_op="claim"，退回的任务直接续做。用 board_op="submit" 提交本次成果 deliverable 和附件 artifacts。每次更新带上最新 expected_version，冲突时重新核对。由本地负责人验收。没有可做的任务或已交付时结束本轮，不循环等待。`;
+}
+
+function buildChatResumePrompt(room, task){
+  const owner = String(task.owner || "").trim();
+  const stableId = String(task.owner_agent_id || "").trim();
+  return STATE.lang === "en-US"
+    ? `Resume GeminiMate task ${task.id} in room "${room}". Continue with sender="${owner}"${stableId ? ` and agent_id="${stableId}"` : " and your existing stable agent_id"}. First call action="board", board_op="inbox", then board_op="get" and verify the latest expected_version, owner, acceptance criteria, and existing deliverable. Only work on this unfinished assignment. Claim it if still open; otherwise continue from the recorded progress. Submit deliverable and artifacts with the current expected_version. Follow review_note for revisions. Stop if blocked, awaiting review, already done, or no longer assigned to you. Leave review to the local lead and stop after submitting.`
+    : `请在 GeminiMate 群聊房间「${room}」续接工单 ${task.id}，沿用 sender「${owner}」${stableId ? ` 和 agent_id「${stableId}」` : ' 及原有稳定 agent_id'}。先调用 action="board"、board_op="inbox"，再调用 board_op="get" 核对最新 expected_version、负责人、验收标准和已有交付。只继续这张未完成工单：仍待接单时先 claim，已接单则从记录的进度继续。提交时用当前 expected_version 附上 deliverable 和 artifacts。退回后按 review_note 修改。遇到阻塞、待验收、已完成或负责人变化时停止。交付后结束本轮，由本地负责人验收。`;
+}
+
+function chatTaskStatus(status){
+  const labels = {open:t("chat_task_open"), in_progress:t("chat_task_progress"), review:t("chat_task_review"), done:t("chat_task_done"), blocked:t("chat_task_blocked")};
+  return labels[status] || String(status || "");
+}
+
+function buildChatBoardHtml(data){
+  const board = (data && data.board) || {pinned_note:"", tasks:[]};
+  const tasks = Array.isArray(board.tasks) ? board.tasks : [];
+  const reviewCount = tasks.filter(task => task.status === "review").length;
+  const open = STATE.chatBoardExpanded || (!STATE.chatBoardCollapsed && (tasks.length > 0 || String(board.pinned_note || "").trim()));
+  return `<section class="chat-board" id="chatBoardWrap">` +
+    `<details id="chatBoardDetails" ${open?"open":""}>` +
+    `<summary><span>${esc(t("chat_board"))} · ${esc(tasks.length)}</span><span class="chat-board-summary-meta">${reviewCount ? esc(t("chat_board_review_count").replace("{count}", String(reviewCount))) : esc(t("chat_board_toggle"))}</span></summary>` +
+    `<div class="chat-board-content">` +
+    (board.pinned_note ? `<div class="chat-board-note">${esc(board.pinned_note)}</div>` : "") +
+    `<div class="chat-board-actions"><span>${esc(t("chat_board_hint"))}</span><button type="button" class="btn sm primary" id="btnChatAssignTask">${esc(t("chat_task_assign"))}</button></div>` +
+    (tasks.length ? `<div class="chat-board-list">${tasks.map(task => {
+      const tid = esc(task.id || "");
+      const status = esc(chatTaskStatus(task.status));
+      const owner = String(task.owner || "").trim() || t("chat_task_public");
+      const reviewer = String(task.reviewer || "").trim() || t("chat_task_host");
+      return `<article class="chat-board-task"><div class="chat-board-task-head"><strong>#${tid} · ${esc(task.title || task.id || "")}</strong><span class="chat-board-status">${status}</span></div>` +
+        `<div class="chat-board-meta">${esc(t("chat_task_owner"))}: ${esc(owner)} · ${esc(t("chat_task_reviewer"))}: ${esc(reviewer)} · v${esc(task.version || 1)}</div>` +
+        (task.acceptance ? `<div class="chat-board-copy"><b>${esc(t("chat_task_acceptance"))}</b> ${esc(task.acceptance)}</div>` : "") +
+        (task.review_note ? `<div class="chat-board-copy"><b>${esc(t("chat_task_review_note"))}</b> ${esc(task.review_note)}</div>` : "") +
+        `<div class="chat-board-task-actions"><button type="button" class="btn sm" data-chat-task-view="${tid}">${esc(t("chat_task_delivery"))}</button>` +
+        (task.status === "review" ? `<button type="button" class="btn sm primary" data-chat-task-accept="${tid}">${esc(t("chat_task_accept"))}</button><button type="button" class="btn sm" data-chat-task-reject="${tid}">${esc(t("chat_task_reject"))}</button>` : "") +
+        (task.owner && ["open", "in_progress"].includes(task.status) ? `<button type="button" class="btn sm" data-chat-task-resume="${tid}">${esc(t("chat_task_resume"))}</button>` : "") +
+        `</div></article>`;
+    }).join("")}</div>` : `<div class="chat-board-empty">${esc(t("chat_board_empty"))}</div>`) +
+    `</div></details></section>`;
+}
+
+function updateChatBoard(data){
+  const old = $("#chatBoardWrap");
+  if(old) old.outerHTML = buildChatBoardHtml(data);
+  bindChatBoardActions();
+}
+
+function currentChatContext(room, generation){
+  return STATE.section === "chat" && STATE.chatRoom === room && STATE.chatRoomGeneration === generation;
+}
+
+function chatBoardHost(){
+  const name = ($("#chatSenderInp")?.value || STATE.chatSender || "").trim();
+  return !name || name === t("chat_me_name") ? "Host" : name;
+}
+
+async function postChatBoard(room, generation, payload){
+  if(STATE.chatSwitchPending || !currentChatContext(room, generation)) throw new Error(t("chat_room_changed"));
+  const result = await postApi("/api/chat", {action:"board_update", room, sender:chatBoardHost(), announce:true, ...payload});
+  if(result.ok === false){
+    if(currentChatContext(room, generation)) refreshChatIncremental(false);
+    throw new Error(result.error || t("chat_task_conflict"));
+  }
+  if(!currentChatContext(room, generation)) return false;
+  STATE.chatData = result;
+  updateChatBoard(result);
+  refreshChatIncremental(false);
+  return true;
+}
+
+function bindChatBoardActions(){
+  const box = $("#chatBoardWrap");
+  if(!box) return;
+  const room = STATE.chatRoom;
+  const generation = STATE.chatRoomGeneration;
+  box.querySelector("#chatBoardDetails")?.addEventListener("toggle", e => {
+    if(!currentChatContext(room, generation)) return;
+    STATE.chatBoardCollapsed = !e.target.open;
+    STATE.chatBoardExpanded = !!e.target.open;
+  });
+  const openAssign = () => {
+    const roomAtOpen = STATE.chatRoom;
+    const generationAtOpen = STATE.chatRoomGeneration;
+    const host = chatBoardHost();
+    const suggested = "T" + Date.now().toString(36).toUpperCase();
+    openModal(t("chat_task_assign"), `<div class="chat-task-form">` +
+      `<label>${esc(t("chat_task_id"))}<input class="input mono" id="chatTaskId" maxlength="32" value="${esc(suggested)}"></label>` +
+      `<label>${esc(t("chat_task_title"))}<input class="input" id="chatTaskTitle" maxlength="120"></label>` +
+      `<label>${esc(t("chat_task_acceptance"))}<textarea class="input" id="chatTaskAcceptance" maxlength="800" rows="3"></textarea></label>` +
+      `<label>${esc(t("chat_task_owner"))}<input class="input" id="chatTaskOwner" maxlength="40" placeholder="${esc(t("chat_task_public_ph"))}"></label>` +
+      `<label>${esc(t("chat_task_reviewer"))}<input class="input" id="chatTaskReviewer" maxlength="40" value="${esc(host)}"></label>` +
+      `<p class="row-sub">${esc(t("chat_task_public_hint"))}</p></div>`, [
+      {label:t("btn_cancel"), cls:"btn", onClick:closeModal},
+      {label:t("chat_task_assign"), cls:"btn primary", onClick:async () => {
+        if(!currentChatContext(roomAtOpen, generationAtOpen)) throw new Error(t("chat_room_changed"));
+        const id = ($("#chatTaskId")?.value || "").trim();
+        const title = ($("#chatTaskTitle")?.value || "").trim();
+        const acceptance = ($("#chatTaskAcceptance")?.value || "").trim();
+        if(!id || !title || !acceptance) throw new Error(t("chat_task_required"));
+        const ok = await postChatBoard(roomAtOpen, generationAtOpen, {board_op:"assign", expected_version:0, task_id:id, task_title:title, task_owner:($("#chatTaskOwner")?.value || "").trim(), reviewer:($("#chatTaskReviewer")?.value || "").trim() || host, acceptance, task_status:"open"});
+        if(!ok) throw new Error(t("chat_room_changed"));
+        closeModal(); showToast(t("chat_task_assigned"));
+      }},
+    ]);
+  };
+  box.querySelector("#btnChatAssignTask")?.addEventListener("click", openAssign);
+  box.querySelectorAll("[data-chat-task-view]").forEach(btn => btn.onclick = () => {
+    const task = (STATE.chatData?.board?.tasks || []).find(item => item.id === btn.dataset.chatTaskView);
+    if(!task || !currentChatContext(room, generation)) return;
+    openModal(`${t("chat_task_delivery")} · #${esc(task.id)}`, `<div class="chat-task-delivery">` +
+      `<p><b>${esc(task.title || "")}</b></p><p><b>${esc(t("chat_task_acceptance"))}</b><br>${esc(task.acceptance || t("chat_task_none"))}</p>` +
+      `<p><b>${esc(t("chat_task_deliverable"))}</b><br>${esc(task.deliverable || t("chat_task_none"))}</p>` +
+      `<p><b>${esc(t("chat_task_artifacts"))}</b><br>${(task.artifacts || []).length ? task.artifacts.map(esc).join("<br>") : esc(t("chat_task_none"))}</p>` +
+      `${task.review_note ? `<p><b>${esc(t("chat_task_review_note"))}</b><br>${esc(task.review_note)}</p>` : ""}</div>`, [{label:t("btn_close"), cls:"btn", onClick:closeModal}]);
+  });
+  box.querySelectorAll("[data-chat-task-resume]").forEach(btn => btn.onclick = () => {
+    const task = (STATE.chatData?.board?.tasks || []).find(item => item.id === btn.dataset.chatTaskResume);
+    if(!task || !task.owner || !currentChatContext(room, generation)) return;
+    copyText(buildChatResumePrompt(room, task));
+  });
+  box.querySelectorAll("[data-chat-task-accept], [data-chat-task-reject]").forEach(btn => btn.onclick = () => {
+    const reject = btn.hasAttribute("data-chat-task-reject");
+    const taskId = btn.dataset.chatTaskAccept || btn.dataset.chatTaskReject;
+    const task = (STATE.chatData?.board?.tasks || []).find(item => item.id === taskId);
+    if(!task || !currentChatContext(room, generation)) return;
+    const review = async (reason) => {
+      const ok = await postChatBoard(room, generation, {board_op:reject?"reject":"accept", task_id:task.id, expected_version:Number(task.version || 1), review_note:reason});
+      if(!ok) throw new Error(t("chat_room_changed"));
+      closeModal(); showToast(reject?t("chat_task_rejected"):t("chat_task_accepted"));
+    };
+    if(!reject){ openModal(t("chat_task_accept"), `<p>${esc(task.title || task.id)}</p>`, [{label:t("btn_cancel"),cls:"btn",onClick:closeModal},{label:t("chat_task_accept"),cls:"btn primary",onClick:()=>review("")}]); return; }
+    openModal(t("chat_task_reject"), `<p>${esc(task.title || task.id)}</p><label class="chat-task-form">${esc(t("chat_task_reason"))}<textarea class="input" id="chatTaskReason" maxlength="600" rows="3"></textarea></label>`, [{label:t("btn_cancel"),cls:"btn",onClick:closeModal},{label:t("chat_task_reject"),cls:"btn danger",onClick:()=>{const reason = ($("#chatTaskReason")?.value || "").trim(); if(!reason) throw new Error(t("chat_task_reason_required")); return review(reason);}}]);
+  });
 }
 
 function buildChatMembers(data){
@@ -3187,8 +3364,12 @@ function updateChatFilterBar(){
 }
 
 function refreshChatIncremental(forceScroll){
-  if(STATE.section !== "chat") return Promise.resolve();
-  return api("/api/chat?room=" + encodeURIComponent(STATE.chatRoom) + "&limit=120").then(data => {
+  if(STATE.section !== "chat" || STATE.chatSwitchPending) return Promise.resolve();
+  const room = STATE.chatRoom;
+  const generation = STATE.chatRoomGeneration;
+  const sequence = ++STATE.chatRequestSequence;
+  return api("/api/chat?room=" + encodeURIComponent(room) + "&limit=120").then(data => {
+    if(sequence !== STATE.chatRequestSequence || !currentChatContext(room, generation)) return;
     STATE.chatData = data;
     const stream = $("#chatStreamBox");
     if(!stream){ renderChat(); return; }
@@ -3209,6 +3390,7 @@ function refreshChatIncremental(forceScroll){
     }
     const cntEl = $("#chatMsgCount");
     if(cntEl) cntEl.textContent = `${data.total_count || 0} ${t("chat_msg_count")}`;
+    updateChatBoard(data);
     updateChatFilterBar();
     stream.innerHTML = buildChatMessagesHtml(data);
     bindChatStreamReplies();
@@ -3217,6 +3399,8 @@ function refreshChatIncremental(forceScroll){
 }
 
 function renderChat(){
+  STATE.chatSwitchPending = false;
+  STATE.chatRoomGeneration++;
   const panel = $("#mainPanel");
   const data = STATE.chatData || {room: STATE.chatRoom, messages:[], participants:[], rooms:[{room:STATE.chatRoom, count:0, waiting_count:0}], total_count:0, pinned:false};
   const myName = STATE.chatSender || t("chat_me_name");
@@ -3239,6 +3423,7 @@ function renderChat(){
         `<aside class="chat-roster" id="chatRosterPanel">${buildChatRosterHtml(data)}</aside>` +
         `<div class="chat-main-col">` +
           `<div class="chat-filter-bar" id="chatFilterBar"><span id="chatFilterText"></span><button type="button" class="btn sm" id="btnClearChatFilter">${esc(STATE.lang==="en-US"?"Show all":"查看全部")}</button></div>` +
+          `${buildChatBoardHtml(data)}` +
           `<div class="chat-stream" id="chatStreamBox">${buildChatMessagesHtml(data)}</div>` +
           `<div class="chat-compose">` +
             `<div class="chat-reply-bar" id="chatReplyBar"><span id="chatReplyText"></span><button type="button" class="btn sm" id="btnCancelReply">✕</button></div>` +
@@ -3257,6 +3442,7 @@ function renderChat(){
   updateChatFilterBar();
   bindChatRosterClicks();
   bindChatStreamReplies();
+  bindChatBoardActions();
   const clearFilterBtn = $("#btnClearChatFilter");
   if(clearFilterBtn){
     clearFilterBtn.onclick = () => {
@@ -3275,24 +3461,49 @@ function renderChat(){
   const stream = $("#chatStreamBox");
   if(stream) stream.scrollTop = stream.scrollHeight;
 
-  $("#chatRoomSel").onchange = e => {
-    STATE.chatRoom = e.target.value || "general";
-    STATE.chatReplyTo = null;
-    try{ localStorage.setItem("gm_chat_room", STATE.chatRoom); }catch(_e){}
-    updateChatReplyBar();
-    refreshChatIncremental(true);
+  $("#chatRoomSel").onchange = async e => {
+    const next = e.target.value || "general";
+    const generation = STATE.chatRoomGeneration;
+    const request = ++STATE.chatRequestSequence;
+    const active = () => request === STATE.chatRequestSequence && currentChatContext(data.room, generation);
+    STATE.chatSwitchPending = true;
+    const controls = panel.querySelectorAll(".chat-shell button, .chat-shell textarea");
+    controls.forEach(el => { el.disabled = true; });
+    try{
+      const fresh = await api("/api/chat?room=" + encodeURIComponent(next) + "&limit=120");
+      if(!active()) return;
+      if(fresh.room !== next) throw new Error(t("chat_room_changed"));
+      STATE.chatRoom = next;
+      STATE.chatData = fresh;
+      STATE.chatReplyTo = null;
+      STATE.chatFilterSender = "";
+      try{ localStorage.setItem("gm_chat_room", next); }catch(_e){}
+      renderChat();
+    }catch(err){
+      if(!active()) return;
+      STATE.chatSwitchPending = false;
+      e.target.value = STATE.chatRoom;
+      controls.forEach(el => { el.disabled = false; });
+      showToast(err.message || t("chat_room_changed"), true);
+    }
   };
   $("#btnNewChatRoom").onclick = () => {
+    const sourceRoom = STATE.chatRoom;
+    const sourceGeneration = STATE.chatRoomGeneration;
     openModal(
       t("chat_new_room"),
       `<input class="input" id="inpNewRoomName" type="text" placeholder="${esc(t("chat_new_room_ph"))}">`,
       [
         {label: t("btn_cancel"), cls:"btn", onClick: closeModal},
         {label: t("btn_confirm"), cls:"btn primary", onClick: async () => {
+          if(!currentChatContext(sourceRoom, sourceGeneration)) throw new Error(t("chat_room_changed"));
           const name = ($("#inpNewRoomName").value || "").trim();
           if(!name) return;
           const res = await postApi("/api/chat", {action:"create_room", room:name});
+          if(!currentChatContext(sourceRoom, sourceGeneration)) return;
           STATE.chatRoom = res.room || name;
+          STATE.chatRoomGeneration++;
+          STATE.chatRequestSequence++;
           STATE.chatData = res;
           STATE.chatReplyTo = null;
           try{ localStorage.setItem("gm_chat_room", STATE.chatRoom); }catch(_e){}
@@ -3315,13 +3526,17 @@ function renderChat(){
     showToast(STATE.lang === "en-US" ? "Copied invite (agent picks its own name)" : "已复制进群口令（由 AI 自行命名）");
   };
   $("#btnClearChatRoom").onclick = () => {
+    const targetRoom = STATE.chatRoom;
+    const targetGeneration = STATE.chatRoomGeneration;
     openModal(
       t("chat_clear_title"),
       `<p style="margin:0">${esc(t("chat_clear_confirm"))}</p>`,
       [
         {label: t("btn_cancel"), cls:"btn", onClick: closeModal},
         {label: t("btn_confirm"), cls:"btn danger", onClick: async () => {
-          const res = await postApi("/api/chat", {action:"clear", room:STATE.chatRoom});
+          if(!currentChatContext(targetRoom, targetGeneration)) throw new Error(t("chat_room_changed"));
+          const res = await postApi("/api/chat", {action:"clear", room:targetRoom});
+          if(!currentChatContext(targetRoom, targetGeneration)) return;
           STATE.chatData = res;
           STATE.chatReplyTo = null;
           closeModal();
@@ -3335,25 +3550,39 @@ function renderChat(){
     STATE.chatReplyTo = null;
     updateChatReplyBar();
   };
-  const sendNow = () => runAction($("#btnSendChat"), async () => {
-    const inp = $("#chatMsgInput");
-    const msg = (inp.value || "").trim();
-    if(!msg) return;
-    const sender = ($("#chatSenderInp").value || "").trim() || t("chat_me_name");
-    STATE.chatSender = sender;
-    try{ localStorage.setItem("gm_chat_sender", sender); }catch(_e){}
-    const replySeq = STATE.chatReplyTo ? STATE.chatReplyTo.seq : null;
-    inp.value = "";
-    inp.style.height = "30px";
-    STATE.chatReplyTo = null;
-    updateChatReplyBar();
-    const res = await postApi("/api/chat", {action:"send", room:STATE.chatRoom, sender, message:msg, reply_to:replySeq});
-    STATE.chatData = res;
-    refreshChatIncremental(true);
-  });
+  const sendNow = () => {
+    const btn = $("#btnSendChat");
+    if(btn.disabled || STATE.chatSwitchPending) return;
+    return runAction(btn, async () => {
+      const inp = $("#chatMsgInput");
+      const msg = (inp.value || "").trim();
+      if(!msg) return;
+      const sender = ($("#chatSenderInp").value || "").trim() || t("chat_me_name");
+      STATE.chatSender = sender;
+      try{ localStorage.setItem("gm_chat_sender", sender); }catch(_e){}
+      const room = STATE.chatRoom;
+      const reply = STATE.chatReplyTo;
+      const draft = inp.value;
+      const res = await postApi("/api/chat", {action:"send", room, sender, message:msg, reply_to:reply ? reply.seq : null});
+      if(STATE.chatDrafts.get(room) === draft) STATE.chatDrafts.delete(room);
+      if(room !== STATE.chatRoom || !inp.isConnected) return;
+      if(inp.value === draft){
+        inp.value = "";
+        inp.style.height = "30px";
+      }
+      if(STATE.chatReplyTo === reply){
+        STATE.chatReplyTo = null;
+        updateChatReplyBar();
+      }
+      STATE.chatData = res;
+      refreshChatIncremental(true);
+    });
+  };
   $("#btnSendChat").onclick = sendNow;
   const msgInp = $("#chatMsgInput");
+  msgInp.value = STATE.chatDrafts.get(STATE.chatRoom) || "";
   msgInp.oninput = () => {
+    STATE.chatDrafts.set(STATE.chatRoom, msgInp.value);
     msgInp.style.height = "30px";
     msgInp.style.height = Math.min(120, msgInp.scrollHeight) + "px";
   };
@@ -3383,8 +3612,21 @@ function renderSection(){
   bindHelpDots();
 }
 
-async function loadChat(){ STATE.chatData = await api("/api/chat?room=" + encodeURIComponent(STATE.chatRoom) + "&limit=120"); }
-async function loadLedger(){ STATE.ledger = await api("/api/ledger?period=" + encodeURIComponent(STATE.period)); }
+async function loadChat(){
+  const room = STATE.chatRoom;
+  const request = ++STATE.chatRequestSequence;
+  const data = await api("/api/chat?room=" + encodeURIComponent(room) + "&limit=120");
+  if(request === STATE.chatRequestSequence && STATE.section === "chat" && room === STATE.chatRoom && data.room === room) STATE.chatData = data;
+}
+let ledgerRequest = 0;
+async function loadLedger(period = STATE.period){
+  const request = ++ledgerRequest;
+  const data = await api("/api/ledger?period=" + encodeURIComponent(period));
+  if(request !== ledgerRequest || STATE.section !== "ledger") return false;
+  STATE.period = period;
+  STATE.ledger = data;
+  return true;
+}
 async function loadSnapshots(){ const res = await api("/api/snapshots?limit=200"); STATE.snapshots = res.snapshots || []; }
 async function loadExtensions(){ STATE.extensions = await api("/api/extensions"); }
 async function refreshAll(){
