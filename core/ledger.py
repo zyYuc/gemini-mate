@@ -20,11 +20,44 @@ SECRET_PATTERN = re.compile(r"(?i)(bearer\s+|token[=:]\s*|password[=:]\s*)([^\s,
 
 
 class Ledger:
-    def __init__(self):
+    MAX_FILE_BYTES = 20 * 1024 * 1024
+
+    def __init__(self, *, max_bytes: int | None = None):
         self.path = data_root() / "events.jsonl"
+        self.max_bytes = max_bytes
         self._lock = threading.Lock()
         self._cache_sig: tuple[int, int] | None = None
         self._cache_items: list[dict[str, Any]] = []
+
+    def _effective_max_bytes(self) -> int:
+        if self.max_bytes is not None:
+            return max(1, int(self.max_bytes))
+        raw = os.environ.get("GEMINIMATE_LEDGER_MAX_BYTES", "").strip()
+        if raw:
+            try:
+                parsed = int(raw)
+                if parsed > 0:
+                    return parsed
+            except ValueError:
+                pass
+        return max(1, int(self.MAX_FILE_BYTES))
+
+    def _rotate_locked(self) -> Path | None:
+        if not self.path.exists():
+            return None
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+        for _ in range(8):
+            suffix = os.urandom(3).hex()
+            archive_path = self.path.parent / f"events-{stamp}-{suffix}.jsonl"
+            if not archive_path.exists():
+                break
+        os.replace(self.path, archive_path)
+        safe_chmod(archive_path, 0o600)
+        self.path.write_text("", encoding="utf-8")
+        safe_chmod(self.path, 0o600)
+        self._cache_sig = None
+        self._cache_items = []
+        return archive_path
 
     def _load_all_locked(self) -> list[dict[str, Any]]:
         try:
@@ -126,10 +159,19 @@ class Ledger:
 
     def record(self, event: dict[str, Any]) -> dict[str, Any]:
         item = self._sanitize({"timestamp": time.time(), **event})
+        line = json.dumps(item, ensure_ascii=False) + "\n"
+        line_bytes = len(line.encode("utf-8"))
+        threshold = self._effective_max_bytes()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self._lock:
+            try:
+                current_size = self.path.stat().st_size
+            except FileNotFoundError:
+                current_size = 0
+            if current_size > 0 and current_size + line_bytes > threshold:
+                self._rotate_locked()
             with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+                handle.write(line)
                 handle.flush()
             self._cache_sig = None
         safe_chmod(self.path, 0o600)

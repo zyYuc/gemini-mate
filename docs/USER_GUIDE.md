@@ -195,14 +195,14 @@ Local bypass is granted **only** when all 5 checks pass simultaneously:
 
 ### Extensions
 
-8. **Tools**: Enable/disable individual top-level tools (`read` is always enabled), tune the `bash` log folding threshold (`120` lines default), toggle the `tasks/todo.md` workflow guide, and **Pin** any of the 12 built-in extensions.
+8. **Tools**: Enable/disable individual top-level tools (`read` is always enabled), tune the `bash` log folding threshold (`120` lines default), toggle the `tasks/todo.md` workflow guide, and **Pin** any of the 16 built-in extensions.
 9. **Skills**: Auto-discovers installed skills across major AI agent folders (following symlinks and grouping related series), provides an inline `SKILL.md` editor, and imports from **Local Folders** or **GitHub** (`owner/repo` or `/tree/...`). Supports `Compact` catalog mode or zero-overhead `On-Demand` mode.
 10. **External MCPs**: Discovers installed agent MCP configs read-only (disabled by default, URL query secrets masked), supports `STDIO` / `HTTP` / `SSE`, Form & JSON paste, per-tool pinning, **Browser OAuth 2.1** sign-in, and loopback self-connection protection.
 11. **Remote Hosts**: Card grid with **Green / Red / Amber status lamps**, `~/.ssh/config` import dropdown, `SSH_ASKPASS` password/passphrase injection stored separately in `0600` `remote_secrets.json`, and a strict lexical Read-Only command validator.
 
 ### System
 
-12. **Preferences**: Live `English` / `简体中文` switch, 4 frosted-glass themes (`Cupertino Light`, `Warm Paper`, `Nordic Mist`, `Native Dark`), launch/tray/dock behaviors, runtime health check, and sanitized diagnostics export.
+12. **Preferences**: Live `English` / `简体中文` switch, 4 frosted-glass themes (`Cupertino Light`, `Warm Paper`, `Nordic Mist`, `Native Dark`), launch/tray/dock behaviors, **Automatic Long Log Cleanup** (`archive` / `gzip` / `delete` with preview and manual run), runtime health check, and sanitized diagnostics export.
 
 ---
 
@@ -216,11 +216,11 @@ Local bypass is granted **only** when all 5 checks pass simultaneously:
 | `write` | Creates or overwrites files with automatic pre-write Time Machine snapshots. |
 | `edit` | Exact string replacement (`old_string` -> `new_string`), refusing ambiguous matches and taking automatic snapshots. |
 | `bash` | Runs commands in the workspace root (up to `7200s`, `sandbox-exec` isolation, long outputs folded & saved under `~/.gemini-mate/logs/`). |
-| `extension_hub` | Unified gateway (`list` / `inspect` / `call`) for 12 built-in tools and Remote SSH hosts. |
+| `extension_hub` | Unified gateway (`list` / `inspect` / `call`) for 16 built-in tools and Remote SSH hosts. |
 | `skills` | *(Exposed when at least 1 skill is enabled)* `list` / `search` / `read` local `SKILL.md` instructions. |
 | `external_mcp` | *(Exposed when at least 1 external MCP is enabled)* `list` / `search` / `inspect` / `call` external MCP tools under unified guardrails. |
 
-### 5.2 12 Built-in Extensions
+### 5.2 16 Built-in Extensions
 
 | Category | ID | Capability |
 | :--- | :--- | :--- |
@@ -233,9 +233,19 @@ Local bypass is granted **only** when all 5 checks pass simultaneously:
 | | `tool:read_symbol` | Reads a specific function or class block directly by symbol name |
 | | `tool:read_batch` | Reads multiple file slices in one call with explicit truncation markers |
 | **Git & Logs** | `tool:git_ops` | Controlled read-only Git operations (`status`, `diff`, `log`, `show`, `branch`) |
-| | `tool:read_folded_log` | Reads slices or tails of folded `bash`/SSH logs |
+| | `tool:read_folded_log` | Reads slices or tails of folded `bash`/SSH logs (supports active `.log`, `archive/*.log`, and `archive/*.log.gz`) |
+| | `tool:job_status` | Checks status, PID, exit code, and duration of background `bash` jobs |
+| | `tool:job_output` | Reads incremental or tail output slices from background `bash` jobs |
+| | `tool:job_kill` | Terminates a running background `bash` job and its process group |
 | **Memory & System** | `tool:project_memory` | Stores/reads per-workspace persistent notes and conventions |
 | | `tool:sys_info` | Reports OS, CPU/memory summary, and mounted workspace metadata |
+| | `tool:agent_chat` | Multi-agent collaboration chatroom & shared task board |
+
+### 5.3 Logs, Ledger Rotation & Disk Governance
+
+- **Ledger Rotation (`~/.gemini-mate/events.jsonl`)**: Automatically rotates atomically to `events-YYYYMMDD-HHMMSS-<rand>.jsonl` (`0600`) once the active file exceeds `20 MB`, starting a fresh `events.jsonl` without dropping the current event.
+- **Core Runtime Log (`~/.gemini-mate/logs/core.log`)**: Records key lifecycle and error events (startup/shutdown, tunnel start/stop/retries, uncaught MCP/HTTP errors) with automatic secret redaction and `5 MB` in-place auto-truncation protection.
+- **Long Log Cleanup (`~/.gemini-mate/logs/`)**: Configurable in **Preferences → Automatic Long Log Cleanup** (`gzip`, `archive`, or `delete` by retention days or max file count, disabled by default). Only targets finished `bash-*`/`ssh-*` folded logs past the 60s write grace period and never touches `core.log`, `job-*`, or symlinks.
 
 ---
 

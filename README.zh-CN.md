@@ -20,7 +20,7 @@
 ## 核心特性与解决的痛点
 
 1. **极简 5 工具核心 + 按需扩展总闸（极限省流）**
-   传统方案常在开局就把几十个工具参数说明全部塞进 AI 对话，白白消耗大量 **上下文（Context，AI 一次能记住的对话容量）**。GeminiMate 顶层默认只向 AI 暴露 **5 个高频核心工具**：`read`、`write`、`edit`、`bash`、`extension_hub`。其余 **12 个内置扩展工具**、本机 **Skill**、外部 **MCP 插件** 与 **Remote SSH 主机** 全部折叠收在总闸后面按需唤醒，高频能力也可一键「置顶」到顶层。
+   传统方案常在开局就把几十个工具参数说明全部塞进 AI 对话，白白消耗大量 **上下文（Context，AI 一次能记住的对话容量）**。GeminiMate 顶层默认只向 AI 暴露 **5 个高频核心工具**：`read`、`write`、`edit`、`bash`、`extension_hub`。其余 **16 个内置扩展工具**、本机 **Skill**、外部 **MCP 插件** 与 **Remote SSH 主机** 全部折叠收在总闸后面按需唤醒，高频能力也可一键「置顶」到顶层。
 2. **单文件 `.app` 零命令行托管**
    不需要后台开一堆终端窗口，也不用手工拼复杂的 JSON 配置：双击 `GeminiMate.app` 自动在 `~/.gemini-mate/runtime/` 初始化隔离运行时、锁紧 `0700`/`0600` 目录权限、托管本地控制台（`127.0.0.1:8890`）与 MCP 服务端（`127.0.0.1:28890`），点红叉关闭窗口后也会退驻顶部菜单栏持续待命。
 3. **免权限磁吸 `Gemini.app` + 宽屏设置台双形态（`⌘G`）**
@@ -48,7 +48,7 @@ flowchart LR
     Gateway --> Core["精简 5 工具 Python MCP 核心内核"]
     Core <--> Guard["Ask / Auto / Bypass 权限闸门 & sandbox-exec"]
     Core <--> TM["文件时光机底片 & 方案 B 分叉交接"]
-    Core <--> ExtHub["扩展总闸 (12 内置扩展 · Skills · 外部 MCP · SSH)"]
+    Core <--> ExtHub["扩展总闸 (16 内置扩展 · Skills · 外部 MCP · SSH)"]
     Core <-->|"127.0.0.1:8890 HTTP + SSE"| Host["GeminiMate.app (Swift AppKit + WKWebView 毛玻璃)"]
 ```
 
@@ -123,11 +123,11 @@ open ~/Applications/GeminiMate.app
 | | **Agent 规则** | 会话首次调用自动注入 `AGENTS.md` / `CLAUDE.md` 摘要（带内置工程规范与安全模板） |
 | **隧道与防护** | **MCP 隧道** | **4×4 入口×鉴权矩阵**（`仅本地 / 临时隧道 / 固定隧道 / 外部网关` × `URL Token / Bearer / Basic / OAuth 2.1 + PKCE`）、本地/公网延迟探测与内嵌图文指引 |
 | | **权限和安全** | **Ask / Auto / Bypass** 三档控制（Bypass 自动声明 `readOnlyHint: true` 减少客户端重复弹窗）、工作区越界防护与敏感凭据自动隐藏 |
-| **扩展生态** | **工具设置** | 核心 5 工具开关、超长日志自动折叠阈值（默认 120 行）、可折叠 **12 项内置扩展** 与一键置顶 |
+| **扩展生态** | **工具设置** | 核心 5 工具开关、超长日志自动折叠阈值（默认 120 行）、可折叠 **16 项内置扩展** 与一键置顶 |
 | | **Skill 管理** | 自动扫描本机主流 AI 工具技能目录（支持软链接追踪与系列折叠）、批量开关、内联编辑 `SKILL.md` 及 **文件夹 / GitHub** 导入 |
 | | **MCP 管理** | 只读自动发现本机已安装客户端 MCP 配置（默认安全关闭、URL 密钥自动打码），兼容 `STDIO / HTTP / SSE`、JSON 粘贴、工具置顶与 **浏览器 OAuth 2.1 登录** |
 | | **Remote（SSH）** | 磨砂主机卡片与 **绿 / 红 / 琥珀三色状态灯**、从 `~/.ssh/config` 一键导入、`SSH_ASKPASS` 密码隔离存储（`0600`）与只读命令白名单 |
-| **系统** | **软件设置** | 简体中文 / English 热切换、4 套主题实时换肤、自启/托盘/磁吸行为控制、环境体检与脱敏诊断包一键复制 |
+| **系统** | **软件设置** | 简体中文 / English 热切换、4 套主题实时换肤、自启/托盘/磁吸行为控制、长日志自动清理（`gzip`/`archive`/`delete`）、环境体检与脱敏诊断包一键复制 |
 
 ---
 
@@ -135,7 +135,8 @@ open ~/Applications/GeminiMate.app
 
 - **顶层 5 核心工具**：`read`（默认 800 行、防二进制乱码、列目录）、`write`、`edit`（严格原文匹配、写前留底片）、`bash`（最长 7200s、`sandbox-exec` 沙盒、超长输出落盘折叠）、`extension_hub`（`list` / `inspect` / `call`）。
 - **2 个按需独立网关** *(仅当存在已启用项时自动显示)*：`skills`（`list` / `search` / `read`）与 `external_mcp`（`list` / `search` / `inspect` / `call`）。
-- **12 项内置实用扩展** *(收纳于 `extension_hub`，支持置顶)*：`view_image`、`preview_image_grid`、`read_doc`（解析 PDF/DOCX/XLSX/PPTX）、`search_text`、`list_files`、`code_outline`、`read_symbol`、`read_batch`、`git_ops`、`read_folded_log`、`project_memory`、`sys_info`。
+- **16 项内置实用扩展** *(收纳于 `extension_hub`，支持置顶)*：`view_image`、`preview_image_grid`、`read_doc`（解析 PDF/DOCX/XLSX/PPTX）、`search_text`、`list_files`、`code_outline`、`read_symbol`、`read_batch`、`git_ops`、`read_folded_log`、`project_memory`、`sys_info`、`job_status`、`job_output`、`job_kill`、`agent_chat`。
+- **日志治理与账本轮转**：`events.jsonl` 达 `20 MB` 时自动原子轮转归档（`0600`），`core.log` 记录脱敏后的关键运行节点与未捕获异常并内置 `5 MB` 自截断保护，折叠长日志可在「软件设置」按需开启 `gzip` / `archive` / `delete` 清理。
 
 ---
 

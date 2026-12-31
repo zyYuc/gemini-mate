@@ -86,9 +86,9 @@ All themes enforce WCAG AA text contrast (`>= 4.5:1`) and support instant live s
 | `~/.gemini-mate/workspaces.json` | Primary workspace and `@alias` mounts | `0600` |
 | `~/.gemini-mate/secrets.json` | URL tokens, Bearer secrets, salted PBKDF2 Basic hashes, OAuth signing keys | Dir `0700`, file `0600` |
 | `~/.gemini-mate/remote_secrets.json` | Isolated SSH passwords & key passphrases | `0600` |
-| `~/.gemini-mate/events.jsonl` | Redacted local ledger & activity log (20 MB rotation) | `0600` |
+| `~/.gemini-mate/events.jsonl` | Redacted local ledger & activity log (auto-rotates atomically to `events-YYYYMMDD-HHMMSS-<rand>.jsonl` at 20 MB, `0600`) | `0600` |
 | `~/.gemini-mate/snapshots/` | SHA-256 deduplicated Time Machine snapshots | `0700` |
-| `~/.gemini-mate/logs/` | Full folded logs for `bash` and Remote SSH runs | `0700` |
+| `~/.gemini-mate/logs/` | Full folded logs for `bash`/SSH (with optional `archive`/`gzip`/`delete` retention) and redacted `core.log` runtime log (5 MB auto-truncation) | `0700` |
 | `~/.gemini-mate/runtime/` | Isolated Python venv and optional `cloudflared` binary | `0700` |
 
 ### 6.2 Local Console REST / SSE APIs (`127.0.0.1:8890`)
@@ -104,4 +104,4 @@ All themes enforce WCAG AA text contrast (`>= 4.5:1`) and support instant live s
 | `/api/workspaces` & `/api/agent-rules` | `GET` / `POST` | Switch workspaces, manage `@alias` mounts, edit `AGENTS.md` / `CLAUDE.md` |
 | `/api/tunnel` & `/api/tunnel/snippet` | `GET` / `POST` | Configure 4×4 tunnel/auth, start/stop `cloudflared`, probe latency, build snippets |
 | `/api/tools`, `/api/extensions`, `/api/skills`, `/api/mcps`, `/api/remote` | `GET` / `POST` | Manage Core tools, pins, Skills, External MCPs (incl. OAuth), and SSH hosts |
-| `/api/preferences` & `/api/diagnostics` | `GET` / `POST` | Switch language/theme and export sanitized diagnostics bundle |
+| `/api/preferences`, `/api/logs/retention` & `/api/diagnostics` | `GET` / `POST` | Switch language/theme, configure or preview/run long-log cleanup, and export sanitized diagnostics bundle |

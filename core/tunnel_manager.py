@@ -23,6 +23,7 @@ from typing import Any
 from .auth_gateway import AuthConfigError, AuthGateway
 from .events import EventBus
 from .platform_compat import IS_WINDOWS, normal_termination_codes, popen_group_kwargs, terminate_process_tree
+from .runtime_log import log_info, log_warn
 from .storage import data_root
 
 
@@ -481,6 +482,7 @@ class TunnelManager:
             ok, err_msg, rate_limited = self._spawn_cloudflared_once(cf_bin, command, entry)
             if ok:
                 state = self.status()
+                log_info("tunnel", f"隧道已启动 entry={entry} pid={state.get('pid')} url={state.get('public_url') or '-'}")
                 self.events.publish({"type": "tunnel", "tunnel": state})
                 return state
             if self._stop_requested:
@@ -488,6 +490,7 @@ class TunnelManager:
             last_msg = err_msg or last_msg
             if rate_limited or attempt + 1 >= max_attempts:
                 break
+            log_warn("tunnel", f"隧道第 {attempt + 1} 次启动失败，准备重试 entry={entry} reason={last_msg}")
             time.sleep(0.9)
             with self._lock:
                 self._public_url = ""
@@ -496,6 +499,7 @@ class TunnelManager:
         self.auth.update_config({"enabled": False})
         with self._lock:
             self._last_error = last_msg
+        log_warn("tunnel", f"隧道启动失败 entry={entry} reason={last_msg}")
         raise TunnelError(last_msg)
 
     def _watch_output(self, process: subprocess.Popen[str]) -> None:
@@ -531,6 +535,7 @@ class TunnelManager:
                     if not self._stop_requested and code is not None and code not in normal_termination_codes():
                         msg, _ = self._summarize_startup_error(list(self._logs), code)
                         self._last_error = msg
+                        log_warn("tunnel", f"隧道进程异常退出 code={code} reason={msg}")
                     self.events.publish({"type": "tunnel", "tunnel": self.status()})
 
     @staticmethod
@@ -555,6 +560,8 @@ class TunnelManager:
                 self._latency_cache["public_ok"] = None
                 self._latency_cache["public_ms"] = None
                 self._latency_cache["public_error"] = ""
+        if process is not None:
+            log_info("tunnel", f"正在停止隧道 pid={process.pid}")
         self._terminate_process(process)
         state = self.status()
         self.events.publish({"type": "tunnel", "tunnel": state})

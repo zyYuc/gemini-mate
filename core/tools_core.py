@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import gzip
 import json
 import os
 import platform
@@ -51,9 +52,14 @@ class CoreTools:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
-        self.log_retention = LogRetention.from_environment(log_dir)
+        self.log_retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
         if self.log_retention is not None:
             self.log_retention.schedule()
+
+    def reload_log_retention(self) -> LogRetention | None:
+        log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
+        self.log_retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
+        return self.log_retention
 
     def read(self, path: str, offset: int = 1, limit: int = 800) -> dict[str, Any]:
         self.guard.authorize("read", path, risky=False)
@@ -578,14 +584,20 @@ class CoreTools:
     @staticmethod
     def read_full_log(name: str) -> str:
         log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser().resolve(strict=False)
-        candidate = (log_dir / Path(name).name).resolve(strict=False)
-        if candidate.parent == log_dir and candidate.is_file():
+        basename = Path(name).name
+        candidate = (log_dir / basename).resolve(strict=False)
+        if candidate.parent == log_dir and candidate.is_file() and not candidate.is_symlink():
+            if candidate.suffix == ".gz":
+                with gzip.open(candidate, "rt", encoding="utf-8", errors="replace") as handle:
+                    return handle.read()
             return candidate.read_text(encoding="utf-8", errors="replace")
-        archived = find_managed_log(log_dir, Path(name).name)
+        archived = find_managed_log(log_dir, basename)
         if archived is None:
             raise FileNotFoundError("找不到指定的完整日志")
-        candidate = archived
-        return candidate.read_text(encoding="utf-8", errors="replace")
+        if archived.suffix == ".gz":
+            with gzip.open(archived, "rt", encoding="utf-8", errors="replace") as handle:
+                return handle.read()
+        return archived.read_text(encoding="utf-8", errors="replace")
 
     @staticmethod
     def _sandbox_command(

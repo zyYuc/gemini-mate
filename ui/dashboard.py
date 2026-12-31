@@ -2855,22 +2855,51 @@ function renderRemote(){
   }
 }
 
+function formatLogBytes(bytes){
+  const n = Math.max(0, Number(bytes) || 0);
+  if(n < 1024) return `${n} B`;
+  if(n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function renderPreferences(){
   const panel = $("#mainPanel");
   const prefs = (STATE.data && STATE.data.preferences) || {};
   const rt = (STATE.data && STATE.data.runtime) || {};
+  const lr = (STATE.data && STATE.data.log_retention) || prefs.log_retention || {enabled:false, mode:"gzip", max_age_days:30, max_files:1000, preview:{count:0, total_bytes:0}};
+  const lrPrev = lr.preview || {count:0, total_bytes:0};
+  const lrHint = lrPrev.count > 0
+    ? t("pref_log_candidates_fmt").replace("{count}", String(lrPrev.count)).replace("{size}", formatLogBytes(lrPrev.total_bytes))
+    : t("pref_log_no_candidates");
   panel.innerHTML = secHeader("nav_preferences") +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_lang"))}</div><div class="seg"><button type="button" class="${STATE.lang==="zh-CN"?"on":""}" data-lang="zh-CN">简体中文</button><button type="button" class="${STATE.lang==="en-US"?"on":""}" data-lang="en-US">English</button></div></div>` +
     `<div class="card-pad"><div class="row-title" style="margin-bottom:10px">${esc(t("pref_theme"))}</div><div class="swatch-grid">${Object.entries(THEME_LIST).map(([id,info]) => `<button type="button" class="swatch ${STATE.theme===id?"on":""}" data-thm="${id}"><div class="swatch-bar" style="background:${info["bg-canvas"]};border-color:${info.accent}"></div><div style="font-size:12px;font-weight:650">${esc(STATE.lang==="en-US"?info.name_en:info.name_zh)}</div></button>`).join("")}</div></div></div>` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_behavior"))}</div></div>` +
     [["auto_start_core","pref_autostart"],["close_to_tray","pref_tray"],["magnetic_dock","pref_magnetic"]].map(([k,lbl]) => `<div class="row"><span>${esc(t(lbl))}</span>${switchControl("", prefs[k]!==false, `data-pref="${k}"`)}</div>`).join("") +
     `</div>` +
+    `<div class="card" id="logRetentionCard"><div class="row"><div><div class="row-title">${esc(t("pref_log_retention"))}</div><div class="row-sub">${esc(t("pref_log_retention_desc"))}</div></div></div>` +
+    `<div class="row"><span>${esc(t("pref_log_retention_enabled"))}</span>${switchControl("chkLogRetEnabled", !!lr.enabled, "")}</div>` +
+    `<div class="row"><span>${esc(t("pref_log_retention_mode"))}</span><select class="inp" id="selLogRetMode" style="width:210px">` +
+      `<option value="gzip" ${lr.mode==="gzip"?"selected":""}>${esc(t("pref_log_mode_gzip"))}</option>` +
+      `<option value="archive" ${lr.mode==="archive"?"selected":""}>${esc(t("pref_log_mode_archive"))}</option>` +
+      `<option value="delete" ${lr.mode==="delete"?"selected":""}>${esc(t("pref_log_mode_delete"))}</option>` +
+    `</select></div>` +
+    `<div class="row"><span>${esc(t("pref_log_max_age"))}</span><input class="inp" id="inpLogRetDays" type="number" min="1" max="3650" value="${Number(lr.max_age_days)||30}" style="width:120px"></div>` +
+    `<div class="row"><span>${esc(t("pref_log_max_files"))}</span><input class="inp" id="inpLogRetFiles" type="number" min="1" max="100000" value="${Number(lr.max_files)||1000}" style="width:120px"></div>` +
+    `<div class="row"><span class="row-sub" id="logRetStatus">${esc(lrHint)}</span><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="btnLogRetPreview">${esc(t("pref_log_preview"))}</button><button type="button" class="btn sm" id="btnLogRetRun">${esc(t("pref_log_run"))}</button><button type="button" class="btn sm pri" id="btnLogRetSave">${esc(t("pref_log_save"))}</button></div></div></div>` +
     `<div class="card"><div class="row"><div class="row-title">${esc(t("pref_runtime"))}</div><button type="button" class="btn sm" id="btnDiag">${esc(t("pref_diag"))}</button></div>` +
     `<div class="row"><span class="row-sub">${esc(t("pref_platform"))} ${esc(rt.platform||"")}</span><span class="badge ok">OK</span></div>` +
     `<div class="row"><span class="row-sub">Python ${esc(rt.python_version||"")}</span><span class="badge ok">OK</span></div>` +
     `<div class="row"><span class="row-sub">cloudflared</span><span class="badge ${rt.cloudflared_available?"ok":"warn"}">${rt.cloudflared_available?"OK":"Missing"}</span></div>` +
     `<div class="row"><span class="row-sub">sandbox-exec</span><span class="badge ${rt.sandbox_available?"ok":""}">${rt.sandbox_available?"OK":esc(t("perm_sandbox_macos_only"))}</span></div>` +
     `<div class="row"><span class="row-sub mono">${esc(rt.data_root||"")}</span></div></div>`;
+
+  const collectLogRet = () => ({
+    enabled: !!($("#chkLogRetEnabled") && $("#chkLogRetEnabled").checked),
+    mode: ($("#selLogRetMode") && $("#selLogRetMode").value) || "gzip",
+    max_age_days: Math.max(1, parseInt(($("#inpLogRetDays") && $("#inpLogRetDays").value) || "30", 10) || 30),
+    max_files: Math.max(1, parseInt(($("#inpLogRetFiles") && $("#inpLogRetFiles").value) || "1000", 10) || 1000),
+  });
 
   panel.querySelectorAll("[data-lang]").forEach(b => {
     b.onclick = () => runAction(b, async () => {
@@ -2894,6 +2923,28 @@ function renderPreferences(){
     });
   });
   panel.querySelectorAll("[data-pref]").forEach(el => { el.onchange = () => runAction(null, async () => { await postApi("/api/preferences", {[el.dataset.pref]: el.checked}); await refreshAll(); }); });
+  $("#btnLogRetSave").onclick = () => runAction($("#btnLogRetSave"), async () => {
+    await postApi("/api/preferences", {log_retention: collectLogRet()});
+    await refreshAll();
+  });
+  $("#btnLogRetPreview").onclick = () => runAction($("#btnLogRetPreview"), async () => {
+    const payload = collectLogRet();
+    const res = await postApi("/api/logs/retention", {action:"preview", mode:payload.mode, max_age_days:payload.max_age_days, max_files:payload.max_files});
+    const r = (res && res.result) || {count:0, total_bytes:0};
+    const msg = r.count > 0
+      ? t("pref_log_candidates_fmt").replace("{count}", String(r.count)).replace("{size}", formatLogBytes(r.total_bytes))
+      : t("pref_log_no_candidates");
+    const statusEl = $("#logRetStatus");
+    if(statusEl) statusEl.textContent = msg;
+  });
+  $("#btnLogRetRun").onclick = () => runAction($("#btnLogRetRun"), async () => {
+    const payload = collectLogRet();
+    const res = await postApi("/api/logs/retention", {action:"run", mode:payload.mode, max_age_days:payload.max_age_days, max_files:payload.max_files});
+    const r = (res && res.result) || {count:0};
+    const statusEl = $("#logRetStatus");
+    if(statusEl) statusEl.textContent = t("pref_log_run_done").replace("{count}", String(r.count || 0));
+    await refreshAll();
+  });
   $("#btnDiag").onclick = () => runAction($("#btnDiag"), async () => {
     const diag = await api("/api/diagnostics");
     copyText(JSON.stringify(diag, null, 2));
