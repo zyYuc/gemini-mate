@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -270,6 +271,44 @@ class LogRetentionTests(unittest.TestCase):
             self.assertEqual(run_res["result"]["compressed"], [f"{old_name}.gz"])
             self.assertFalse(old_path.exists())
             self.assertTrue((self.log_dir / "archive" / f"{old_name}.gz").is_file())
+
+    def test_remote_ssh_folded_log_schedules_retention_from_config(self):
+        workspace = Path(self.temporary.name) / "workspace-ssh"
+        workspace.mkdir()
+        data_root = Path(self.temporary.name) / "data-ssh"
+        env = {
+            "GEMINIMATE_HOME": str(data_root),
+            "GEMINIMATE_LOG_DIR": str(self.log_dir),
+            "GEMINIMATE_LOG_RETENTION": "",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            save_config({"log_retention": {"enabled": True, "mode": "gzip", "max_age_days": 14, "max_files": 50}})
+            service = GeminiMateService(workspace)
+            self.addCleanup(service.shutdown)
+            service.guard.set_control(mode="bypass")
+            manager = RemoteSshManager(service.guard)
+            fake_host = {
+                "alias": "demo",
+                "target": "alice@example.invalid",
+                "enabled": True,
+                "access": "readonly",
+            }
+            long_stdout = "\n".join(f"remote-line-{index}" for index in range(1500))
+            completed = subprocess.CompletedProcess(["ssh"], 0, stdout=long_stdout, stderr="")
+            with patch.object(manager, "get_host", return_value=fake_host), patch.object(
+                manager,
+                "_run_ssh_process",
+                return_value=completed,
+            ), patch.object(
+                LogRetention,
+                "from_config",
+                wraps=LogRetention.from_config,
+            ) as from_config, patch.object(LogRetention, "schedule") as schedule:
+                result = manager.run_command("demo", "uname -a")
+            self.assertTrue(result["truncated"])
+            self.assertTrue(Path(result["full_log"]).is_file())
+            from_config.assert_called_once_with(self.log_dir)
+            schedule.assert_called_once_with()
 
 
 if __name__ == "__main__":

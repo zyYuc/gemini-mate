@@ -862,7 +862,7 @@ class RemoteSshManager:
                         cur_tmp.cleanup()
                     except OSError:
                         pass
-                retention = LogRetention.from_environment(log_dir)
+                retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
                 if retention is not None:
                     retention.schedule()
                 finished_wall = time.time()
@@ -1149,7 +1149,7 @@ class RemoteSshManager:
             log_content = raw_stdout if not raw_stderr else (f"{raw_stdout}\n[stderr]\n{raw_stderr}" if raw_stdout else f"[stderr]\n{raw_stderr}")
             full_log_path.write_text(log_content, encoding="utf-8")
             safe_chmod(full_log_path, 0o600)
-            retention = LogRetention.from_environment(log_dir)
+            retention = LogRetention.from_environment(log_dir) or LogRetention.from_config(log_dir)
             if retention is not None:
                 retention.schedule()
             payload["omitted_chars"] = omitted_chars
