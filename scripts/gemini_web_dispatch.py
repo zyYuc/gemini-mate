@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
@@ -49,6 +50,8 @@ class DispatchConfig:
     timeout_seconds: int
     keep_tab: bool
     keep_room: bool
+    auto_launch_profile: str | None = None
+    launch_wait_seconds: int = 25
 
 
 @dataclass
@@ -155,8 +158,33 @@ def inventory(binary: str, lock_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def launch_chrome_profile(profile_directory: str) -> bool:
+    """在 macOS 下安全地后台拉起指定 Chrome Profile（严禁强杀已有 Chrome 进程）。"""
+    profile = str(profile_directory or "").strip()
+    if not profile or any(ch in profile for ch in ("\r", "\n", "\0")):
+        return False
+    if sys.platform != "darwin":
+        return False
+    res = subprocess.run(
+        [
+            "open",
+            "-na",
+            "Google Chrome",
+            "--args",
+            f"--profile-directory={profile}",
+            "--no-first-run",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=10,
+    )
+    return res.returncode == 0
+
+
 def acquire_browser_slot(config: DispatchConfig) -> BrowserSlot:
     deadline = time.monotonic() + config.wait_slot_seconds
+    launched = False
     while True:
         for browser_id in online_browsers(config.browse_bin):
             if browser_id in config.exclude_browsers or config.preferred_browser not in (None, browser_id):
@@ -164,6 +192,10 @@ def acquire_browser_slot(config: DispatchConfig) -> BrowserSlot:
             slot = try_slot(config.lock_dir, browser_id, config.task_id)
             if slot:
                 return slot
+        if not launched and config.auto_launch_profile:
+            launched = True
+            launch_chrome_profile(config.auto_launch_profile)
+            deadline = max(deadline, time.monotonic() + config.launch_wait_seconds)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("没有空闲且符合条件的在线浏览器")
@@ -421,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lock-dir", type=Path, default=DEFAULT_LOCK_DIR, help="浏览器锁目录")
     parser.add_argument("--wait-slot-seconds", type=int, default=60, help="等待空闲浏览器的秒数")
     parser.add_argument("--timeout-seconds", type=int, default=240, help="等待回执的秒数")
+    parser.add_argument("--auto-launch-profile", help="离线无空闲浏览器时在 macOS 自动后台拉起的 Chrome Profile 目录名（如 Default 或 Profile 2）")
+    parser.add_argument("--launch-wait-seconds", type=int, default=25, help="自动拉起 Chrome 后等待其连接 browse 扩展的秒数，默认 25")
     parser.add_argument("--keep-tab", action="store_true", help="保留临时标签页")
     parser.add_argument("--keep-room", action="store_true", help="保留临时房间")
     args = parser.parse_args(argv)
@@ -443,8 +477,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("工单编号不能超过 32 个字符或包含首尾空白")
     if args.browser in args.exclude_browser:
         parser.error("指定的浏览器不能同时排除")
-    if min(args.wait_slot_seconds, args.timeout_seconds) < 0:
+    if min(args.wait_slot_seconds, args.timeout_seconds, args.launch_wait_seconds) < 0:
         parser.error("等待秒数不能为负数")
+    auto_launch_profile = None
+    if args.auto_launch_profile is not None:
+        cleaned_profile = args.auto_launch_profile.strip()
+        if not cleaned_profile or any(ch in cleaned_profile for ch in ("\r", "\n", "\0")):
+            parser.error("--auto-launch-profile 不能为空或包含控制字符")
+        auto_launch_profile = cleaned_profile
     workdir = args.workdir.expanduser().resolve()
     if not workdir.is_dir():
         parser.error("目标工作目录不存在")
@@ -464,6 +504,7 @@ def main(argv: list[str] | None = None) -> int:
         preferred_browser=args.browser, exclude_browsers=tuple(args.exclude_browser), gm_base_url=base,
         browse_bin=binary, lock_dir=lock_dir, wait_slot_seconds=args.wait_slot_seconds,
         timeout_seconds=args.timeout_seconds, keep_tab=args.keep_tab, keep_room=args.keep_room,
+        auto_launch_profile=auto_launch_profile, launch_wait_seconds=args.launch_wait_seconds,
     )
     outcome = run_dispatch(config)
     print(json.dumps(outcome.to_dict(), ensure_ascii=False, indent=2))

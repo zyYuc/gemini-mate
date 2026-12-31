@@ -12,12 +12,20 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .guard import Guard
 from .log_retention import LogRetention
-from .platform_compat import IS_WINDOWS, current_username, popen_group_kwargs, safe_chmod, terminate_process_tree
+from .platform_compat import (
+    IS_WINDOWS,
+    current_username,
+    kill_process_group,
+    popen_group_kwargs,
+    safe_chmod,
+    terminate_process_tree,
+)
 from .storage import data_root, load_config, load_json, save_json, update_config
 
 
@@ -57,6 +65,9 @@ class RemoteSshManager:
         self._lock = threading.RLock()
         self.secrets_path = data_root() / "remote_secrets.json"
         self._status_cache: dict[str, dict[str, Any]] = {}
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._jobs_lock = threading.Lock()
+        self._control_dirs: set[Path] = set()
 
     def _load_secrets(self) -> dict[str, dict[str, str]]:
         raw = load_json(self.secrets_path, {})
@@ -389,6 +400,27 @@ class RemoteSshManager:
         )
 
     @staticmethod
+    def _control_dir() -> Path:
+        """返回长度安全的 SSH ControlPath 控制目录（防止 macOS Unix socket 104 字节上限报错）。"""
+        primary = data_root() / "ctl"
+        if len(os.fsencode(str(primary))) <= 60:
+            ctl_dir = primary
+        else:
+            uid = os.getuid() if hasattr(os, "getuid") else os.getpid()
+            ctl_dir = Path(f"/tmp/gm-ssh-{uid}")
+            if ctl_dir.is_symlink():
+                ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
+            elif ctl_dir.exists() and hasattr(os, "getuid"):
+                try:
+                    if ctl_dir.stat().st_uid != os.getuid():
+                        ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
+                except OSError:
+                    ctl_dir = Path(tempfile.mkdtemp(prefix="gm-ssh-", dir="/tmp"))
+        ctl_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        safe_chmod(ctl_dir, 0o700)
+        return ctl_dir
+
+    @staticmethod
     def _build_ssh_argv(
         spec: dict[str, Any],
         remote_command: str,
@@ -410,6 +442,13 @@ class RemoteSshManager:
         for option, value in (("ServerAliveInterval", "15"), ("ServerAliveCountMax", "3")):
             if not RemoteSshManager._ssh_config_mentions_option(option):
                 argv.extend(["-o", f"{option}={value}"])
+        if not IS_WINDOWS:
+            for option, value in (("ControlMaster", "auto"), ("ControlPersist", "60")):
+                if not RemoteSshManager._ssh_config_mentions_option(option):
+                    argv.extend(["-o", f"{option}={value}"])
+            if not RemoteSshManager._ssh_config_mentions_option("ControlPath"):
+                ctl_dir = RemoteSshManager._control_dir()
+                argv.extend(["-o", f"ControlPath={ctl_dir / '%C'}"])
         argv.extend(["-o", "StrictHostKeyChecking=accept-new", "-p", str(spec.get("port", 22))])
         if not batch_mode:
             argv.extend(["-o", "NumberOfPasswordPrompts=1"])
@@ -603,7 +642,451 @@ class RemoteSshManager:
             env["GEMINIMATE_SSH_SECRET"] = secret
             return self._execute_ssh_popen(argv, env=env, timeout=timeout)
 
-    def run_command(self, alias: str, command: str, timeout: int = 20) -> dict[str, Any]:
+    def _prune_finished_jobs(self) -> None:
+        finished_ids = [
+            jid for jid, info in self._jobs.items()
+            if info.get("status") != "running"
+        ]
+        if len(finished_ids) <= 50:
+            return
+        finished_ids.sort(key=lambda jid: float(self._jobs[jid].get("finished_at") or 0.0))
+        for jid in finished_ids[:-50]:
+            self._jobs.pop(jid, None)
+
+    def _prepare_ssh_exec(
+        self,
+        spec: dict[str, Any],
+        remote_command: str,
+        *,
+        connect_timeout: int = 8,
+    ) -> tuple[list[str], dict[str, str] | None, tempfile.TemporaryDirectory[str] | None]:
+        alias = str(spec.get("alias") or "")
+        with self._lock:
+            sec = dict(self._load_secrets().get(alias) or {})
+        auth_type = str(spec.get("auth_type") or "key")
+        secret = sec.get("password", "") if auth_type == "password" else sec.get("passphrase", "")
+        if not secret:
+            argv = self._build_ssh_argv(spec, remote_command, batch_mode=True, connect_timeout=connect_timeout)
+            return argv, None, None
+        argv = self._build_ssh_argv(spec, remote_command, batch_mode=False, connect_timeout=connect_timeout)
+        tmp_dir = tempfile.TemporaryDirectory(prefix="geminimate-ssh-askpass-")
+        if IS_WINDOWS:
+            askpass_path = Path(tmp_dir.name) / "askpass.cmd"
+            askpass_path.write_text("@echo off\r\necho %GEMINIMATE_SSH_SECRET%\r\n", encoding="utf-8")
+        else:
+            askpass_path = Path(tmp_dir.name) / "askpass.sh"
+            askpass_path.write_text("#!/bin/sh\nprintf '%s\\n' \"$GEMINIMATE_SSH_SECRET\"\n", encoding="utf-8")
+            safe_chmod(askpass_path, 0o700)
+        env = dict(os.environ)
+        env["SSH_ASKPASS"] = str(askpass_path)
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = env.get("DISPLAY") or "geminimate:0"
+        env["GEMINIMATE_SSH_SECRET"] = secret
+        return argv, env, tmp_dir
+
+    def _start_background_command(
+        self,
+        spec: dict[str, Any],
+        alias: str,
+        command: str,
+        *,
+        max_seconds: int = 1800,
+        on_complete: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        log_dir = Path(os.environ.get("GEMINIMATE_LOG_DIR", str(data_root() / "logs"))).expanduser()
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        job_id = f"ssh-{uuid.uuid4().hex[:8]}"
+        log_path = log_dir / f"job-{job_id}.log"
+        log_path.write_text("", encoding="utf-8")
+        safe_chmod(log_path, 0o600)
+
+        argv, env, askpass_tmp = self._prepare_ssh_exec(spec, command, connect_timeout=8)
+        try:
+            process = subprocess.Popen(
+                argv,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                **popen_group_kwargs(),
+            )
+        except Exception:
+            if askpass_tmp is not None:
+                askpass_tmp.cleanup()
+            raise
+
+        self.guard.register_process(process)
+        started_wall = time.time()
+        started_mono = time.monotonic()
+        used_target_init = str(spec["target"])
+        with self._jobs_lock:
+            self._prune_finished_jobs()
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "alias": alias,
+                "command": command,
+                "used_target": used_target_init,
+                "used_fallback": False,
+                "primary_error": "",
+                "pid": process.pid,
+                "status": "running",
+                "exit_code": None,
+                "started_at": started_wall,
+                "finished_at": None,
+                "duration_ms": 0,
+                "log_file": log_path.name,
+                "log_path": str(log_path),
+                "max_seconds": max_seconds,
+                "process": process,
+                "kill_requested": False,
+            }
+
+        def _worker() -> None:
+            timed_out = False
+            cur_proc: subprocess.Popen[str] | None = process
+            cur_tmp: tempfile.TemporaryDirectory[str] | None = askpass_tmp
+            used_target = used_target_init
+            used_fallback = False
+            primary_error = ""
+            rc = 1
+            deadline = started_mono + max_seconds
+            log_write_lock = threading.Lock()
+
+            def _append_log(text: str) -> None:
+                if not text:
+                    return
+                with log_write_lock:
+                    with log_path.open("a", encoding="utf-8", errors="replace") as handle:
+                        handle.write(text)
+                        handle.flush()
+
+            def _wait_proc(proc: subprocess.Popen[str]) -> tuple[int, str, bool]:
+                err_tail: list[str] = []
+                err_len = 0
+
+                def _pump(stream: Any, is_err: bool) -> None:
+                    nonlocal err_len
+                    if stream is None:
+                        return
+                    for line in iter(stream.readline, ""):
+                        _append_log(line)
+                        if is_err and err_len < 4096:
+                            err_tail.append(line)
+                            err_len += len(line)
+
+                t_out = threading.Thread(target=_pump, args=(proc.stdout, False), name=f"gm-{job_id}-out", daemon=True)
+                t_err = threading.Thread(target=_pump, args=(proc.stderr, True), name=f"gm-{job_id}-err", daemon=True)
+                t_out.start()
+                t_err.start()
+                proc_timed_out = False
+                while proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        proc_timed_out = True
+                        terminate_process_tree(proc, force=True)
+                        break
+                    time.sleep(0.15)
+                t_out.join(timeout=2.0)
+                t_err.join(timeout=2.0)
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                code = proc.wait(timeout=2.0) if proc.poll() is None else int(proc.returncode or 0)
+                return code, "".join(err_tail), proc_timed_out
+
+            try:
+                rc, err_text, timed_out = _wait_proc(process)
+                with self._jobs_lock:
+                    kill_req = bool((self._jobs.get(job_id) or {}).get("kill_requested"))
+                if not kill_req and not timed_out and self._is_connection_failure(
+                    subprocess.CompletedProcess(argv, rc, "", err_text)
+                ):
+                    fb_spec = self._fallback_spec(spec)
+                    if fb_spec is not None and time.monotonic() < deadline:
+                        primary_error = err_text.strip()[:240]
+                        _append_log(f"\n[ssh] 主地址连接失败，正在切换备用地址 {fb_spec['target']}...\n")
+                        self.guard.unregister_process(process)
+                        kill_process_group(process.pid)
+                        if cur_tmp is not None:
+                            try:
+                                cur_tmp.cleanup()
+                            except OSError:
+                                pass
+                            cur_tmp = None
+                        fb_argv, fb_env, fb_tmp = self._prepare_ssh_exec(fb_spec, command, connect_timeout=8)
+                        cur_tmp = fb_tmp
+                        fb_proc = subprocess.Popen(
+                            fb_argv,
+                            env=fb_env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            **popen_group_kwargs(),
+                        )
+                        cur_proc = fb_proc
+                        used_target = str(fb_spec["target"])
+                        used_fallback = True
+                        self.guard.register_process(fb_proc)
+                        with self._jobs_lock:
+                            rec_fb = self._jobs.get(job_id)
+                            if rec_fb is not None:
+                                rec_fb["process"] = fb_proc
+                                rec_fb["pid"] = fb_proc.pid
+                                rec_fb["used_target"] = used_target
+                                rec_fb["used_fallback"] = True
+                                rec_fb["primary_error"] = primary_error
+                        rc, _, timed_out = _wait_proc(fb_proc)
+                if timed_out:
+                    _append_log(f"\n远程后台任务超过上限 {max_seconds} 秒，已终止。\n")
+                    rc = 124
+            except Exception as err:
+                rc = 1
+                try:
+                    _append_log(f"\n[远程后台任务异常] {err}\n")
+                except OSError:
+                    pass
+            finally:
+                if cur_proc is not None:
+                    self.guard.unregister_process(cur_proc)
+                    kill_process_group(cur_proc.pid)
+                if cur_tmp is not None:
+                    try:
+                        cur_tmp.cleanup()
+                    except OSError:
+                        pass
+                retention = LogRetention.from_environment(log_dir)
+                if retention is not None:
+                    retention.schedule()
+                finished_wall = time.time()
+                duration_ms = max(1, int((time.monotonic() - started_mono) * 1000))
+                final_status = "exited"
+                with self._jobs_lock:
+                    rec = self._jobs.get(job_id)
+                    if rec is not None:
+                        if rec.get("kill_requested"):
+                            final_status = "killed"
+                        elif timed_out:
+                            final_status = "timed_out"
+                        else:
+                            final_status = "exited"
+                        rec["process"] = None
+                ledger_status = ("completed" if rc == 0 else "failed") if final_status == "exited" else final_status
+                try:
+                    if callable(on_complete):
+                        on_complete({
+                            "job_id": job_id,
+                            "alias": alias,
+                            "command": command,
+                            "status": final_status,
+                            "ledger_status": ledger_status,
+                            "exit_code": rc,
+                            "timed_out": timed_out,
+                            "used_target": used_target,
+                            "used_fallback": used_fallback,
+                            "primary_error": primary_error,
+                            "duration_ms": duration_ms,
+                            "log_file": log_path.name,
+                            "full_log": str(log_path),
+                        })
+                finally:
+                    with self._jobs_lock:
+                        if rec is not None:
+                            rec.update(
+                                status=final_status,
+                                exit_code=rc,
+                                finished_at=finished_wall,
+                                duration_ms=duration_ms,
+                                used_target=used_target,
+                                used_fallback=used_fallback,
+                                primary_error=primary_error,
+                            )
+
+        threading.Thread(target=_worker, name=f"gm-{job_id}", daemon=True).start()
+        return {
+            "job_id": job_id,
+            "alias": alias,
+            "used_target": used_target_init,
+            "status": "running",
+            "background": True,
+            "pid": process.pid,
+            "command": command,
+            "log_file": log_path.name,
+            "full_log": str(log_path),
+            "max_seconds": max_seconds,
+            "hint": "远程任务已在后台启动。请通过 extension_hub 调用 tool:job_status 或 tool:job_output 查询进度与输出，或 tool:job_kill 终止。",
+        }
+
+    def get_job_status(self, job_id: str | None = None) -> dict[str, Any]:
+        with self._jobs_lock:
+            if job_id:
+                jid = str(job_id).strip()
+                rec = self._jobs.get(jid)
+                if rec is None:
+                    raise FileNotFoundError(f"找不到远程后台任务：{jid}")
+                elapsed = rec["duration_ms"] if rec["status"] != "running" else int((time.time() - rec["started_at"]) * 1000)
+                return {
+                    "job_id": rec["job_id"],
+                    "alias": rec["alias"],
+                    "used_target": rec["used_target"],
+                    "used_fallback": rec["used_fallback"],
+                    "status": rec["status"],
+                    "exit_code": rec["exit_code"],
+                    "pid": rec["pid"],
+                    "command": rec["command"],
+                    "log_file": rec["log_file"],
+                    "duration_ms": elapsed,
+                    "kind": "remote_ssh",
+                }
+            items = []
+            for rec in sorted(self._jobs.values(), key=lambda x: float(x["started_at"]), reverse=True):
+                elapsed = rec["duration_ms"] if rec["status"] != "running" else int((time.time() - rec["started_at"]) * 1000)
+                items.append({
+                    "job_id": rec["job_id"],
+                    "alias": rec["alias"],
+                    "used_target": rec["used_target"],
+                    "used_fallback": rec["used_fallback"],
+                    "status": rec["status"],
+                    "exit_code": rec["exit_code"],
+                    "pid": rec["pid"],
+                    "command": rec["command"][:160],
+                    "log_file": rec["log_file"],
+                    "duration_ms": elapsed,
+                    "kind": "remote_ssh",
+                })
+            return {"jobs": items, "count": len(items)}
+
+    def get_job_output(
+        self,
+        job_id: str,
+        offset: int = 0,
+        limit: int = 16000,
+        *,
+        tail_lines: int | None = None,
+        line_offset: int | None = None,
+        line_limit: int | None = None,
+    ) -> dict[str, Any]:
+        jid = str(job_id or "").strip()
+        if not jid:
+            raise ValueError("job_id 不能为空")
+        with self._jobs_lock:
+            rec = self._jobs.get(jid)
+            if rec is None:
+                raise FileNotFoundError(f"找不到远程后台任务：{jid}")
+            status = rec["status"]
+            exit_code = rec["exit_code"]
+            log_path = Path(rec["log_path"])
+            elapsed = rec["duration_ms"] if status != "running" else int((time.time() - rec["started_at"]) * 1000)
+        text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        lines = text.splitlines()
+        total = len(lines)
+        if tail_lines is not None or line_offset is not None:
+            if line_offset is not None:
+                start = max(1, int(line_offset))
+                lim = max(1, min(300, int(line_limit or 120)))
+                end = min(total, start + lim - 1)
+            else:
+                tail = max(1, min(300, int(tail_lines or 80)))
+                start = max(1, total - tail + 1) if total else 1
+                end = total
+            content = "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)) if total else ""
+            return {
+                "job_id": jid,
+                "status": status,
+                "exit_code": exit_code,
+                "duration_ms": elapsed,
+                "total_lines": total,
+                "start_line": start if total else 0,
+                "end_line": end,
+                "output": content,
+            }
+        start_off = max(0, int(offset))
+        lim = max(1, min(200_000, int(limit)))
+        chunk = text[start_off : start_off + lim]
+        next_offset = start_off + len(chunk)
+        return {
+            "job_id": jid,
+            "status": status,
+            "exit_code": exit_code,
+            "duration_ms": elapsed,
+            "offset": start_off,
+            "limit": lim,
+            "next_offset": next_offset,
+            "total_chars": len(text),
+            "has_more": next_offset < len(text),
+            "total_lines": total,
+            "output": chunk,
+        }
+
+    def kill_job(self, job_id: str) -> dict[str, Any]:
+        jid = str(job_id or "").strip()
+        if not jid:
+            raise ValueError("job_id 不能为空")
+        with self._jobs_lock:
+            rec = self._jobs.get(jid)
+            if rec is None:
+                raise FileNotFoundError(f"找不到远程后台任务：{jid}")
+            process = rec.get("process")
+            cur_status = rec["status"]
+            was_running = cur_status == "running" and process is not None
+            if was_running:
+                rec["kill_requested"] = True
+        if was_running and process is not None:
+            terminate_process_tree(process, force=True)
+            kill_process_group(process.pid)
+        return {"job_id": jid, "killed": was_running, "status": "killed" if was_running else cur_status}
+
+    def shutdown(self) -> None:
+        """安全终止仍在运行的远程后台任务并清理控制目录中的残留 socket。"""
+        running_procs: list[subprocess.Popen[str]] = []
+        with self._jobs_lock:
+            for rec in self._jobs.values():
+                proc = rec.get("process")
+                if rec.get("status") == "running" and proc is not None:
+                    rec["kill_requested"] = True
+                    running_procs.append(proc)
+        for proc in running_procs:
+            try:
+                terminate_process_tree(proc, force=True)
+                kill_process_group(proc.pid)
+            except OSError:
+                pass
+        if IS_WINDOWS:
+            return
+        candidates: set[Path] = set(self._control_dirs)
+        candidates.add(data_root() / "ctl")
+        if hasattr(os, "getuid"):
+            candidates.add(Path(f"/tmp/gm-ssh-{os.getuid()}"))
+        for ctl_dir in candidates:
+            try:
+                if not ctl_dir.is_dir() or ctl_dir.is_symlink():
+                    continue
+                if hasattr(os, "getuid") and ctl_dir.stat().st_uid != os.getuid():
+                    continue
+                for entry in ctl_dir.iterdir():
+                    try:
+                        if entry.is_socket():
+                            entry.unlink()
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+
+    def run_command(
+        self,
+        alias: str,
+        command: str,
+        timeout: int = 20,
+        background: bool = False,
+        on_complete: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         spec = self.get_host(alias)
         if not spec or not spec.get("enabled", True):
             raise RemoteSshError(f"远程主机 {alias} 不存在或未启用")
@@ -615,6 +1098,15 @@ class RemoteSshManager:
             self.guard.authorize("remote_read", f"{alias}: {command}", risky=False)
         else:
             self.guard.authorize("remote_write", f"{alias}: {command}", risky=True)
+        if background:
+            max_seconds = max(2, min(int(timeout), 1800))
+            return self._start_background_command(
+                spec,
+                alias,
+                command,
+                max_seconds=max_seconds,
+                on_complete=on_complete,
+            )
         timeout = max(2, min(int(timeout), 240))
         started = time.monotonic()
         completed = self._run_ssh_process(spec, command, timeout=timeout, connect_timeout=8)
